@@ -25,9 +25,36 @@ uv run test
 uv run build
 ```
 
+## Funktionen
+
+- PDF öffnen (Menü, `Strg+O`, Drag & Drop oder als Startparameter)
+- Seitenliste mit Vorschaubildern und Seitenvorschau mit Zoom
+- Speichern und „Speichern unter“ ohne Neukomprimierung von Bildern und Schriften
+- **Überdecken** (`Strg+1`): Bereich mit einer frei wählbaren Farbe übermalen. Der Text
+  darunter bleibt in der Datei erhalten und kann z. B. noch kopiert werden.
+- **Text löschen** (`Strg+2`): Text im markierten Bereich endgültig aus der Datei entfernen.
+  Bilder und Grafiken bleiben unverändert.
+- **Text ändern** (`Strg+3`): Wort anklicken oder mehrere Wörter einer Zeile markieren und
+  neuen Text eingeben. Der neue Text bekommt Größe, Farbe und Grundlinie des alten. Als
+  Schrift wird die im PDF eingebettete verwendet. Fehlen ihr Zeichen (häufig bei
+  Teilschriften), nimmt die App die gleichnamige installierte Schrift, sonst eine ähnliche
+  Standardschrift. Der Rest der Zeile rückt passend nach links oder rechts.
+- **Verschieben** (`Strg+4`): Text markieren und mit der Maus ziehen oder mit den Pfeiltasten
+  verschieben (1 pt, mit Umschalt 10 pt). Die Zeichen werden unverändert mit ihrer
+  Originalschrift verschoben.
+- Markieren per Mausziehen oder Klick auf ein Wort. „Am Text ausrichten“ passt die Markierung
+  an die berührten Wörter an.
+- Rückgängig (`Strg+Z`) und Wiederholen (`Strg+Y`), Nachfrage bei ungespeicherten Änderungen
+- Seitenleiste und Werkzeugleiste lassen sich verschieben, abdocken oder ausblenden
+- Helles und dunkles Design, Vollbild mit `F11`, deutsche Standarddialoge
+
+Geplant: Seitenfunktionen, Zusammenfügen, Formulare und Stempel.
+
 ## Framework
 
-Dieses Projekt verwendet **PySide6**.
+- **PySide6** für die Oberfläche
+- **PyMuPDF** (1.x) für Darstellung und Bearbeitung der PDFs. Die Version 2.x wird bewusst
+  nicht verwendet, weil sie KI-Abhängigkeiten wie ONNX Runtime mitbringt.
 
 ## Projektstruktur
 
@@ -37,9 +64,21 @@ TippExPdf/
 │   ├── __init__.py
 │   ├── main.py
 │   ├── build.py
-│   └── tools.py
+│   ├── tools.py
+│   ├── core/              # PDF-Logik ohne GUI-Abhängigkeit
+│   │   └── pdf_document.py
+│   └── ui/                # Qt-Oberfläche
+│       ├── main_window.py
+│       ├── page_view.py
+│       ├── render_worker.py
+│       └── themes.py
 ├── tests/
-│   └── test_main.py
+├── LICENSE
 ├── pyproject.toml
 └── README.md
 ```
+
+## Lizenz
+
+TippExPdf steht unter der [GNU Affero General Public License v3.0](LICENSE).
+Grund dafür ist die verwendete Bibliothek PyMuPDF, die ebenfalls unter der AGPL steht.

@@ -1,12 +1,15 @@
 [project]
 name = "TippExPdf"
-version = "0.1.1"
+version = "0.1.2"
 description = "A python based GUI App for altering PDF files."
 requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [
     { name = "Daniel Rösch", email = "daniel.roesch91@gmail.com" }
 ]
 dependencies = [
+    "pymupdf>=1.26,<2",
     "pyside6",
 ]
 
