@@ -31,7 +31,7 @@ Dieses Projekt verwendet **PySide6**.
 
 ## Projektstruktur
 
-```
+```text
 TippExPdf/
 ├── src/
 │   ├── __init__.py
