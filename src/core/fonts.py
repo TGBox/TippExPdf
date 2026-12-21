@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pymupdf
 
+from src.core.font_reuse import EmbeddedFontEncoder
+
 log = logging.getLogger(__name__)
 
 _SUBSET_PREFIX = re.compile(r"^[A-Z]{6}\+")
@@ -76,7 +78,8 @@ class FontChoice:
     source: str  # "original", "system" or "fallback"
     display_name: str
     refname: str  # resource name used on the page
-    buffer: bytes
+    buffer: bytes | None = None  # font file to embed
+    encoder: EmbeddedFontEncoder | None = None  # reuse a font already in the PDF
 
 
 def system_font_dirs() -> list[Path]:

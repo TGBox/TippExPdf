@@ -218,3 +218,19 @@ def test_base14_font_choice() -> None:
     assert base14_font("TimesNewRomanPS-ItalicMT", 0) == "tiit"
     assert base14_font("CourierNew", 0) == "cour"
     assert base14_font("Unknown", 4) == "tiro"
+
+
+def test_parse_to_unicode_handles_chars_ranges_and_ligatures() -> None:
+    from src.core.font_reuse import parse_to_unicode
+
+    cmap = """
+    1 begincodespacerange <0000> <FFFF> endcodespacerange
+    2 beginbfchar <0003> <0041> <0004> <00660069> endbfchar
+    2 beginbfrange <0010> <0012> <0030> <0020> <0021> [<20AC> <00E4>] endbfrange
+    """
+    code_bytes, codes = parse_to_unicode(cmap)
+    assert code_bytes == 2
+    assert codes["A"] == 3
+    assert "fi" not in codes  # ligature is skipped
+    assert (codes["0"], codes["1"], codes["2"]) == (0x10, 0x11, 0x12)
+    assert codes["€"] == 0x20 and codes["ä"] == 0x21

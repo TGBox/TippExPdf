@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.2.0
+
+- 2026-12-21 (232e613): feat: add option to rotate, sort and delete pages
+
 ## SemVer v0.1.5
 
-- 2026-12-21 (8d4bcaa): fix: fix build script
+- 2026-12-21 (acc1bd1): fix: fix build script
 
 ## SemVer v0.1.4
 
