@@ -1,0 +1,261 @@
+import time
+from pathlib import Path
+
+import pytest
+from conftest import make_pdf
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+
+from src.core import Box
+from src.ui.main_window import (
+    TOOL_COVER,
+    TOOL_EDIT,
+    TOOL_MOVE,
+    TOOL_REMOVE,
+    TOOL_SELECT,
+    MainWindow,
+)
+
+
+def wait_until(condition, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def window(qapp, tmp_path: Path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    win = MainWindow(settings)
+    win._confirm_discard = lambda: True  # never block on a dialog in tests
+    yield win
+    win.close()
+
+
+def test_open_file_shows_pages_and_preview(window: MainWindow, sample_pdf: Path) -> None:
+    assert window.open_file(sample_pdf)
+    assert window._page_list.count() == 3
+    wait_until(window._page_view.has_image)
+    assert "sample.pdf" in window.windowTitle()
+
+
+def test_navigation_stays_in_bounds(window: MainWindow, sample_pdf: Path) -> None:
+    window.open_file(sample_pdf)
+    window.previous_page()
+    assert window.current_page == 0
+    window.next_page()
+    window.next_page()
+    window.next_page()
+    assert window.current_page == 2
+    assert not window._next_action.isEnabled()
+
+
+def test_zoom_steps_and_limits(window: MainWindow, sample_pdf: Path) -> None:
+    window.open_file(sample_pdf)
+    window.zoom_in()
+    assert window.zoom == 1.25
+    for _ in range(20):
+        window.zoom_out()
+    assert window.zoom == 0.25
+    window.zoom_reset()
+    assert window.zoom == 1.0
+
+
+def test_close_document_resets_ui(window: MainWindow, sample_pdf: Path) -> None:
+    window.open_file(sample_pdf)
+    window.close_document()
+    assert window.document is None
+    assert window._page_list.count() == 0
+    assert not window._save_action.isEnabled()
+
+
+def test_save_as_writes_file(window: MainWindow, sample_pdf: Path, tmp_path: Path) -> None:
+    window.open_file(sample_pdf)
+    target = tmp_path / "out.pdf"
+    assert window.save_as(target)
+    assert target.exists()
+
+
+def test_theme_toggle_is_persisted(window: MainWindow) -> None:
+    window.toggle_theme()
+    assert window._settings.value("theme") == "dark"
+
+
+@pytest.fixture
+def words_pdf(tmp_path: Path) -> Path:
+    return make_pdf(tmp_path / "words.pdf", pages=2, text="Hallo geheim Welt")
+
+
+def word_box(window: MainWindow, text: str) -> Box:
+    return next(box for box, word in window.document.words(0) if word == text)
+
+
+def all_text(window: MainWindow) -> str:
+    return window.document.text_in(0, Box(0, 0, 595, 842))
+
+
+def test_remove_tool_deletes_word_and_marks_modified(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_REMOVE)
+    box = word_box(window, "geheim")
+    # A click in the middle of the word is enough thanks to snapping.
+    cx, cy = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    assert window.apply_tool(Box(cx, cy, cx + 0.5, cy + 0.5))
+    assert all_text(window) == "Hallo Welt"
+    assert window.windowTitle().startswith("words.pdf*")
+    assert window._undo_action.isEnabled()
+
+
+def test_remove_tool_ignores_area_without_text(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_REMOVE)
+    assert not window.apply_tool(Box(300, 500, 400, 600))
+    assert not window.document.is_modified
+
+
+def test_cover_tool_works_without_text(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_COVER)
+    assert window.apply_tool(Box(300, 500, 400, 600))
+    assert window.document.is_modified
+
+
+def test_select_tool_does_not_edit(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_SELECT)
+    assert not window.apply_tool(word_box(window, "geheim"))
+
+
+def test_undo_redo_actions(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_REMOVE)
+    window.apply_tool(word_box(window, "geheim"))
+    window.undo()
+    assert all_text(window) == "Hallo geheim Welt"
+    assert not window._undo_action.isEnabled()
+    window.redo()
+    assert all_text(window) == "Hallo Welt"
+
+
+def test_closing_modified_document_can_be_cancelled(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_COVER)
+    window.apply_tool(Box(10, 10, 50, 50))
+    window._confirm_discard = lambda: False
+    assert not window.close_document()
+    assert window.document is not None
+    window._confirm_discard = lambda: True
+    assert window.close_document()
+
+
+def test_cover_color_is_persisted(window: MainWindow) -> None:
+    from PySide6.QtGui import QColor
+
+    window.set_cover_color(QColor("#ff0000"))
+    assert window._settings.value("cover_color") == "#ff0000"
+
+
+def test_edit_tool_replaces_word(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_EDIT)
+    asked = []
+    window._ask_new_text = lambda current, _style: asked.append(current) or "offen"
+    assert window.apply_tool(word_box(window, "geheim"))
+    assert asked == ["geheim"]
+    assert all_text(window) == "Hallo offen Welt"
+    assert "Text geändert" in window.statusBar().currentMessage()
+
+
+def test_edit_tool_cancel_changes_nothing(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_EDIT)
+    window._ask_new_text = lambda current, _style: None
+    assert not window.apply_tool(word_box(window, "geheim"))
+    assert not window.document.is_modified
+
+
+def test_move_tool_selects_then_moves_text(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_MOVE)
+    before = word_box(window, "geheim")
+    assert not window.apply_tool(before)  # first step only selects
+    assert window._page_view.canvas.selection == before
+    assert window.move_selection(0, 50)
+    after = word_box(window, "geheim")
+    assert after.y0 == pytest.approx(before.y0 + 50, abs=0.5)
+    # The selection follows the moved text, so it can be moved again.
+    wait_until(lambda: window._pending_selection is None)
+    selection = window._page_view.canvas.selection
+    assert selection is not None and selection.y0 == pytest.approx(after.y0, abs=1)
+
+
+def test_move_tool_arrow_keys(window: MainWindow, words_pdf: Path) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_MOVE)
+    before = word_box(window, "geheim")
+    window.apply_tool(before)
+    QTest.keyClick(window._page_view.canvas, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    assert word_box(window, "geheim").x0 == pytest.approx(before.x0 + 10, abs=0.5)
+
+
+def test_page_list_is_a_movable_dock(window: MainWindow) -> None:
+    from PySide6.QtWidgets import QDockWidget
+
+    dock = window.findChild(QDockWidget, "pagesDock")
+    assert dock is not None
+    assert dock.features() & QDockWidget.DockWidgetFeature.DockWidgetMovable
+
+
+def test_qt_dialog_buttons_are_german(qapp) -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from src.ui.translation import install_german_translation
+
+    assert install_german_translation(qapp)
+    box = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+    assert box.buttons()[0].text() == "Abbrechen"
+
+
+def test_first_save_asks_for_new_name_and_keeps_original(
+    window: MainWindow, words_pdf: Path, tmp_path: Path
+) -> None:
+    window.open_file(words_pdf)
+    original = words_pdf.read_bytes()
+    window.set_tool(TOOL_REMOVE)
+    window.apply_tool(word_box(window, "geheim"))
+
+    target = tmp_path / "words_bearbeitet.pdf"
+    asked = []
+    window._ask_save_path = lambda: asked.append(True) or target
+    assert window.save()
+    assert asked and target.exists()
+    assert words_pdf.read_bytes() == original  # original untouched
+
+    # Further saves go to the new file without asking again.
+    window.apply_tool(word_box(window, "Welt"))
+    window._ask_save_path = lambda: pytest.fail("should not ask again")
+    assert window.save()
+    assert not window.document.is_modified
+
+
+def test_cancelled_save_dialog_saves_nothing(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_COVER)
+    window.apply_tool(Box(10, 10, 50, 50))
+    window._ask_save_path = lambda: None
+    assert not window.save()
+    assert window.document.is_modified
+
+
+def test_toolbar_has_separate_save_as_button(window: MainWindow) -> None:
+    from PySide6.QtWidgets import QToolBar
+
+    toolbar = window.findChild(QToolBar, "mainToolbar")
+    assert window._save_as_action in toolbar.actions()
+    assert window._save_action in toolbar.actions()
