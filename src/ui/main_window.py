@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
         self._tool = TOOL_SELECT
         self._last_edit_box: Box | None = None
         self._pending_selection: Box | None = None
+        self._saved_as_in_session = False  # False: "Speichern" asks for a file name first
         self._cover_color = QColor(str(self._settings.value("cover_color", "#ffffff")))
 
         self._setup_worker()
@@ -231,7 +232,7 @@ class MainWindow(QMainWindow):
         toolbar = self.addToolBar("Werkzeuge")
         toolbar.setObjectName("mainToolbar")
         toolbar.setMovable(True)
-        toolbar.addActions([self._open_action, self._save_action])
+        toolbar.addActions([self._open_action, self._save_action, self._save_as_action])
         toolbar.addSeparator()
         toolbar.addActions([self._undo_action, self._redo_action])
         toolbar.addSeparator()
@@ -281,6 +282,7 @@ class MainWindow(QMainWindow):
             document.close()
             return False
         self._document = document
+        self._saved_as_in_session = False
         self._document_id += 1
         self._settings.setValue("last_dir", str(path.parent))
 
@@ -332,8 +334,12 @@ class MainWindow(QMainWindow):
         return answer == QMessageBox.StandardButton.Discard
 
     def save(self) -> bool:
+        """Save the document. The originally opened file is never overwritten silently:
+        the first save asks for a file name (suggesting a new one)."""
         if self._document is None:
             return False
+        if not self._saved_as_in_session:
+            return self.save_as_dialog()
         try:
             self._document.save()
         except PdfSaveError as exc:
@@ -343,13 +349,22 @@ class MainWindow(QMainWindow):
         self._update_ui_state()
         return True
 
-    def save_as_dialog(self) -> None:
+    def save_as_dialog(self) -> bool:
         if self._document is None:
-            return
-        suggestion = self._document.path.with_name(self._document.path.stem + "_bearbeitet.pdf")
+            return False
+        path = self._ask_save_path()
+        return path is not None and self.save_as(path)
+
+    def _ask_save_path(self) -> Path | None:
+        """Ask for a target file. The dialog asks before overwriting an existing file."""
+        assert self._document is not None
+        current = self._document.path
+        if self._saved_as_in_session:
+            suggestion = current
+        else:
+            suggestion = current.with_name(current.stem + "_bearbeitet.pdf")
         path, _ = QFileDialog.getSaveFileName(self, "Speichern unter", str(suggestion), PDF_FILTER)
-        if path:
-            self.save_as(Path(path))
+        return Path(path) if path else None
 
     def save_as(self, path: Path) -> bool:
         if self._document is None:
@@ -359,6 +374,7 @@ class MainWindow(QMainWindow):
         except PdfSaveError as exc:
             QMessageBox.critical(self, APP_TITLE, f"Speichern fehlgeschlagen:\n{exc}")
             return False
+        self._saved_as_in_session = True
         self.statusBar().showMessage(f"Gespeichert als {path.name}", 3000)
         self._settings.setValue("last_dir", str(path.parent))
         self._update_ui_state()

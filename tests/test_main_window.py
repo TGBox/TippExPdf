@@ -220,3 +220,42 @@ def test_qt_dialog_buttons_are_german(qapp) -> None:
     assert install_german_translation(qapp)
     box = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
     assert box.buttons()[0].text() == "Abbrechen"
+
+
+def test_first_save_asks_for_new_name_and_keeps_original(
+    window: MainWindow, words_pdf: Path, tmp_path: Path
+) -> None:
+    window.open_file(words_pdf)
+    original = words_pdf.read_bytes()
+    window.set_tool(TOOL_REMOVE)
+    window.apply_tool(word_box(window, "geheim"))
+
+    target = tmp_path / "words_bearbeitet.pdf"
+    asked = []
+    window._ask_save_path = lambda: asked.append(True) or target
+    assert window.save()
+    assert asked and target.exists()
+    assert words_pdf.read_bytes() == original  # original untouched
+
+    # Further saves go to the new file without asking again.
+    window.apply_tool(word_box(window, "Welt"))
+    window._ask_save_path = lambda: pytest.fail("should not ask again")
+    assert window.save()
+    assert not window.document.is_modified
+
+
+def test_cancelled_save_dialog_saves_nothing(window: MainWindow, words_pdf: Path) -> None:
+    window.open_file(words_pdf)
+    window.set_tool(TOOL_COVER)
+    window.apply_tool(Box(10, 10, 50, 50))
+    window._ask_save_path = lambda: None
+    assert not window.save()
+    assert window.document.is_modified
+
+
+def test_toolbar_has_separate_save_as_button(window: MainWindow) -> None:
+    from PySide6.QtWidgets import QToolBar
+
+    toolbar = window.findChild(QToolBar, "mainToolbar")
+    assert window._save_as_action in toolbar.actions()
+    assert window._save_action in toolbar.actions()
