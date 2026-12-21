@@ -1,8 +1,13 @@
 # Changelog
 
+## SemVer v0.1.4
+
+- 2026-12-21 (65a8dbe): fix: fix spec file
+
 ## SemVer v0.1.3
 
-- 2026-12-21 (2da1697): fix: fix save buttons implicitly overriding the original file
+- 2026-12-21 (0ac72a1): Merge pull request #1 from TGBox/develop
+- 2026-12-21 (e04dea0): fix: fix save buttons implicitly overriding the original file
 
 ## SemVer v0.1.2
 
