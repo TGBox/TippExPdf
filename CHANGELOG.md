@@ -1,8 +1,13 @@
 # Changelog
 
+## SemVer v0.1.5
+
+- 2026-12-21 (8d4bcaa): fix: fix build script
+
 ## SemVer v0.1.4
 
-- 2026-12-21 (65a8dbe): fix: fix spec file
+- 2026-12-21 (a03aac7): Merge pull request #2 from TGBox/spec-fix
+- 2026-12-21 (444b28e): fix: fix spec file
 
 ## SemVer v0.1.3
 

@@ -11,6 +11,8 @@ def main() -> None:
         "src/main.py",
         "--name",
         "TippExPdf",
+        "--icon",
+        "assets/TippEx.ico",
     ]
     PyInstaller.__main__.run(args)
 
