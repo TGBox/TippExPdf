@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
+from src.core.font_reuse import append_text, load_encoder
 from src.core.fonts import (
     FontChoice,
     SystemFontIndex,
@@ -271,7 +272,10 @@ class PdfDocument:
             rect = self._to_page_rect(page, box)
             style = self._selected_text_style(page, rect)
             choice = self._choose_font(page, style, new_text)
-            new_width = pymupdf.Font(fontbuffer=choice.buffer).text_length(new_text, style.size)
+            if choice.encoder is not None:
+                new_width = choice.encoder.text_width(new_text, style.size)
+            else:
+                new_width = pymupdf.Font(fontbuffer=choice.buffer).text_length(new_text, style.size)
             shift = new_width - style.width if new_text.strip() else -style.width
             tail = self._line_tail(page, style)
 
@@ -285,14 +289,7 @@ class PdfDocument:
                     page.add_redact_annot(tail, fill=False)
                 page.apply_redactions(**_REDACT_OPTIONS)
                 if new_text.strip():
-                    page.insert_font(fontname=choice.refname, fontbuffer=choice.buffer)
-                    page.insert_text(
-                        style.origin,
-                        new_text,
-                        fontname=choice.refname,
-                        fontsize=style.size,
-                        color=style.color,
-                    )
+                    self._write_text(page, choice, new_text, style)
                 if tail_copy is not None:
                     page.show_pdf_page(tail + (shift, 0, shift, 0), tail_copy, 0, clip=tail)
             return TextReplacement(choice, tail_copy is not None)
@@ -329,6 +326,20 @@ class PdfDocument:
                 page.show_pdf_page(area + (vx, vy, vx, vy), text_copy, 0, clip=area)
             new_area = (area + (vx, vy, vx, vy)) * page.rotation_matrix
             return Box(new_area.x0, new_area.y0, new_area.x1, new_area.y1)
+
+    def _write_text(
+        self, page: pymupdf.Page, choice: FontChoice, text: str, style: TextStyle
+    ) -> None:
+        if choice.encoder is not None and append_text(
+            self._doc, page, choice.encoder, text, style.origin, style.size, style.color
+        ):
+            return
+        if choice.buffer is None:  # cannot happen: every other choice carries a font file
+            raise TextEditError("Keine passende Schrift gefunden.")
+        page.insert_font(fontname=choice.refname, fontbuffer=choice.buffer)
+        page.insert_text(
+            style.origin, text, fontname=choice.refname, fontsize=style.size, color=style.color
+        )
 
     def text_style(self, index: int, box: Box) -> TextStyle:
         """Return the style of the first character inside ``box``."""
@@ -406,9 +417,14 @@ class PdfDocument:
         key = normalize_font_name(style.font)
         refname = "TxE" + "".join(ch for ch in key if ch.isalnum())[:20]
 
-        for xref, _ext, _type, basefont, *_ in page.get_fonts(full=True):
-            if normalize_font_name(basefont) != key:
-                continue
+        matching = [f for f in page.get_fonts(full=True) if normalize_font_name(f[3]) == key]
+        # 1. Reuse the embedded font object itself (works for subset fonts, exact look).
+        for xref, *_ in matching:
+            encoder = load_encoder(self._doc, xref)
+            if encoder is not None and encoder.can_encode(text):
+                return FontChoice("original", style.font, refname + "r", encoder=encoder)
+        # 2. Embed a copy of a complete embedded font.
+        for xref, *_ in matching:
             _name, ext, _subtype, buffer = self._doc.extract_font(xref)
             if (
                 buffer
