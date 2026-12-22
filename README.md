@@ -51,6 +51,8 @@ uv run build
 - Markieren per Mausziehen oder Klick auf ein Wort. „Am Text ausrichten“ passt die Markierung
   an die berührten Wörter an.
 - Rückgängig (`Strg+Z`) und Wiederholen (`Strg+Y`), Nachfrage bei ungespeicherten Änderungen
+- Symbole in Menüs und Werkzeugleiste. Jedes Bearbeitungswerkzeug hat eine eigene Farbe, der
+  Tooltip nennt Funktion und Tastenkürzel.
 - Seitenleiste und Werkzeugleiste lassen sich verschieben, abdocken oder ausblenden
 - Helles und dunkles Design, Vollbild mit `F11`, deutsche Standarddialoge
 
@@ -76,6 +78,7 @@ TippExPdf/
 │   │   ├── geometry.py
 │   │   └── pdf_document.py
 │   └── ui/                # Qt-Oberfläche
+│       ├── icons.py       # Symbole für Menüs und Werkzeugleiste
 │       ├── main_window.py
 │       ├── page_view.py
 │       ├── render_worker.py

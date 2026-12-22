@@ -28,12 +28,15 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QToolBar,
+    QToolButton,
 )
 
 from src.core import Box, PdfDocument, PdfOpenError, PdfSaveError, TextEditError
+from src.ui.icons import line_icon, swatch_icon
 from src.ui.page_view import PageView
 from src.ui.render_worker import RenderWorker
-from src.ui.themes import Theme, stylesheet
+from src.ui.themes import Theme, color, stylesheet, tool_color
 
 APP_TITLE = "TippExPdf"
 ZOOM_LEVELS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
@@ -186,28 +189,52 @@ class MainWindow(QMainWindow):
         ):
             act = action(text, lambda _=False, t=tool: self.set_tool(t), QKeySequence(key))
             act.setCheckable(True)
-            act.setToolTip(tip)
             act.setStatusTip(tip)
             self._tool_group.addAction(act)
             self._tool_actions[tool] = act
         self._tool_actions[TOOL_SELECT].setChecked(True)
 
         self._color_action = action("Farbe …", self.choose_cover_color)
-        self._color_action.setToolTip("Farbe zum Überdecken wählen")
-        self._update_color_icon()
+        self._color_action.setStatusTip("Farbe zum Überdecken wählen")
         self._snap_action = action("Am Text ausrichten", lambda: None)
         self._snap_action.setCheckable(True)
         self._snap_action.setChecked(self._settings.value("snap_to_text", "true") == "true")
         self._snap_action.toggled.connect(
             lambda on: self._settings.setValue("snap_to_text", "true" if on else "false")
         )
-        self._snap_action.setToolTip("Markierung auf die berührten Wörter anpassen")
+        self._snap_action.setIconText("Ausrichten")
+        self._snap_action.setStatusTip("Markierung auf die berührten Wörter anpassen")
 
         self._fullscreen_action = action("Vollbild", self.toggle_fullscreen, QKeySequence("F11"))
         self._fullscreen_action.setCheckable(True)
         self._dark_action = action("Dunkles Design", self.toggle_theme)
         self._dark_action.setCheckable(True)
         self._dark_action.setChecked(self._theme is Theme.DARK)
+
+        self._icon_actions = {
+            "open": self._open_action,
+            "save": self._save_action,
+            "save_as": self._save_as_action,
+            "close": self._close_action,
+            "quit": quit_action,
+            "undo": self._undo_action,
+            "redo": self._redo_action,
+            "snap": self._snap_action,
+            "previous": self._prev_action,
+            "next": self._next_action,
+            "zoom_in": self._zoom_in_action,
+            "zoom_out": self._zoom_out_action,
+            "zoom_reset": self._zoom_reset_action,
+            "zoom_fit": self._zoom_fit_action,
+            "fullscreen": self._fullscreen_action,
+            "dark": self._dark_action,
+        }
+        for act in [
+            *self._icon_actions.values(),
+            *self._tool_actions.values(),
+            self._color_action,
+        ]:
+            act.setToolTip(_tooltip(act))
 
         file_menu = self.menuBar().addMenu("&Datei")
         file_menu.addActions([self._open_action, self._save_action, self._save_as_action])
@@ -235,19 +262,7 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         view_menu.addActions([self._fullscreen_action, self._dark_action])
 
-        toolbar = self.addToolBar("Werkzeuge")
-        toolbar.setObjectName("mainToolbar")
-        toolbar.setMovable(True)
-        toolbar.addActions([self._open_action, self._save_action, self._save_as_action])
-        toolbar.addSeparator()
-        toolbar.addActions([self._undo_action, self._redo_action])
-        toolbar.addSeparator()
-        toolbar.addActions(list(self._tool_actions.values()))
-        toolbar.addActions([self._color_action, self._snap_action])
-        toolbar.addSeparator()
-        toolbar.addActions([self._prev_action, self._next_action])
-        toolbar.addSeparator()
-        toolbar.addActions([self._zoom_out_action, self._zoom_in_action, self._zoom_fit_action])
+        toolbar = self._create_toolbar()
 
         view_menu.addSeparator()
         pages_toggle = self._pages_dock.toggleViewAction()
@@ -256,6 +271,36 @@ class MainWindow(QMainWindow):
         toolbar_toggle = toolbar.toggleViewAction()
         toolbar_toggle.setText("Werkzeugleiste")
         view_menu.addAction(toolbar_toggle)
+
+    def _create_toolbar(self) -> QToolBar:
+        toolbar = self.addToolBar("Werkzeuge")
+        toolbar.setObjectName("mainToolbar")
+        toolbar.setMovable(True)
+        toolbar.setIconSize(QSize(22, 22))
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        history = [self._undo_action, self._redo_action]
+        navigation = [self._prev_action, self._next_action]
+        zoom = [self._zoom_out_action, self._zoom_in_action, self._zoom_fit_action]
+        groups = (
+            [self._open_action, self._save_action, self._save_as_action],
+            history,
+            list(self._tool_actions.values()),
+            [self._color_action, self._snap_action],
+            navigation,
+            zoom,
+        )
+        for index, group in enumerate(groups):
+            if index:
+                toolbar.addSeparator()
+            toolbar.addActions(group)
+
+        # Well-known symbols need no label. This leaves the labels to files and tools.
+        for act in [*history, *navigation, *zoom]:
+            toolbar.widgetForAction(act).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        # The stylesheet gives every active tool its own color.
+        for tool, act in self._tool_actions.items():
+            toolbar.widgetForAction(act).setProperty("tool", tool)
+        return toolbar
 
     # ----- document handling -----------------------------------------------------
 
@@ -408,9 +453,23 @@ class MainWindow(QMainWindow):
         self._update_color_icon()
 
     def _update_color_icon(self) -> None:
-        swatch = QPixmap(16, 16)
-        swatch.fill(self._cover_color)
-        self._color_action.setIcon(QIcon(swatch))
+        self._color_action.setIcon(
+            swatch_icon(
+                self._cover_color, color(self._theme, "muted"), color(self._theme, "disabled")
+            )
+        )
+
+    def _update_icons(self) -> None:
+        disabled = color(self._theme, "disabled")
+        for name, act in self._icon_actions.items():
+            act.setIcon(line_icon(name, color(self._theme, "text"), disabled))
+        for tool, act in self._tool_actions.items():
+            act.setIcon(line_icon(tool, tool_color(self._theme, tool), disabled))
+        self._update_color_icon()
+        # Qt's own arrow for hidden toolbar entries is hard to see on the dark theme.
+        overflow = self.findChild(QToolButton, "qt_toolbar_ext_button")
+        if overflow is not None:
+            overflow.setIcon(line_icon("more", color(self._theme, "text"), disabled))
 
     def apply_tool(self, box: Box) -> bool:
         """Apply the active tool to an area of the current page. Returns True on change."""
@@ -639,6 +698,7 @@ class MainWindow(QMainWindow):
 
     def _apply_theme(self) -> None:
         self.setStyleSheet(stylesheet(self._theme))
+        self._update_icons()
         self._dark_action.setChecked(self._theme is Theme.DARK)
 
     def _update_ui_state(self) -> None:
@@ -677,7 +737,7 @@ class MainWindow(QMainWindow):
         geometry = self._settings.value("geometry")
         if isinstance(geometry, QByteArray) and self.restoreGeometry(geometry):
             return
-        self.resize(1100, 800)
+        self.resize(1200, 800)
 
     # ----- Qt events -------------------------------------------------------------
 
@@ -698,6 +758,14 @@ class MainWindow(QMainWindow):
         self._render_thread.quit()
         self._render_thread.wait()
         super().closeEvent(event)
+
+
+def _tooltip(action: QAction) -> str:
+    """Name, shortcut and explanation of an action."""
+    text = action.text().removesuffix(" …")
+    if not action.shortcut().isEmpty():
+        text += f" ({action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)})"
+    return f"{text}\n{action.statusTip()}" if action.statusTip() else text
 
 
 def _thumbnail_icon(pixmap: QPixmap) -> QIcon:
