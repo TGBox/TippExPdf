@@ -5,11 +5,11 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from test_main_window import wait_until, window  # noqa: F401  (fixture)
 
 from src.core import AlignmentContext, Box, PdfDocument
 from src.core.alignment import TextLine
 from src.ui.main_window import TOOL_MOVE
+from tests.helpers import wait_until
 
 
 def make_layout_pdf(path: Path, rotation: int = 0) -> Path:
@@ -98,7 +98,7 @@ def test_rotated_pages(tmp_path: Path) -> None:
     document.close()
 
 
-def test_guides_while_dragging_and_after_move(window, tmp_path: Path) -> None:  # noqa: F811
+def test_guides_while_dragging_and_after_move(window, tmp_path: Path) -> None:
     window.open_file(make_layout_pdf(tmp_path / "a.pdf"))
     window.set_tool(TOOL_MOVE)
     wait_until(window._page_view.has_image)
@@ -150,7 +150,7 @@ def drag(canvas, box: Box, offset: QPoint, modifiers=Qt.KeyboardModifier.NoModif
 
 @pytest.mark.parametrize("zoom", [1.0, 2.0])
 @pytest.mark.parametrize("ctrl", [False, True])
-def test_drag_snaps_unless_ctrl_is_held(window, tmp_path: Path, zoom, ctrl) -> None:  # noqa: F811
+def test_drag_snaps_unless_ctrl_is_held(window, tmp_path: Path, zoom, ctrl) -> None:
     window.open_file(make_layout_pdf(tmp_path / "a.pdf"))
     window.set_tool(TOOL_MOVE)
     window.set_zoom(zoom)
@@ -166,7 +166,7 @@ def test_drag_snaps_unless_ctrl_is_held(window, tmp_path: Path, zoom, ctrl) -> N
     assert after.y0 - before.y0 == pytest.approx(-2 / zoom if ctrl else -3, abs=0.01)
 
 
-def test_drag_snapping_back_to_start_changes_nothing(window, tmp_path: Path) -> None:  # noqa: F811
+def test_drag_snapping_back_to_start_changes_nothing(window, tmp_path: Path) -> None:
     window.open_file(make_layout_pdf(tmp_path / "a.pdf"))
     window.set_tool(TOOL_MOVE)
     wait_until(window._page_view.has_image)

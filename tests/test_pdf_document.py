@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pymupdf
 import pytest
-from conftest import make_pdf
 
 from src.core import Box, PdfDocument, PdfOpenError
+from tests.helpers import make_pdf
 
 
 def test_open_reads_page_count_and_size(sample_pdf: Path) -> None:
