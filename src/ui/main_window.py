@@ -175,7 +175,7 @@ class MainWindow(QMainWindow):
                 TOOL_MOVE,
                 "Verschieben",
                 "Ctrl+4",
-                "Text markieren, dann ziehen oder mit Pfeiltasten schieben (Umschalt: 10 pt).",
+                "Text ziehen (Strg: ohne Einrasten) oder mit Pfeiltasten schieben (Umschalt: 10 pt).",
             ),
         ):
             act = action(text, lambda _=False, t=tool: self.set_tool(t), QKeySequence(key))
@@ -481,15 +481,23 @@ class MainWindow(QMainWindow):
     def _select_for_move(self, page: int, box: Box) -> bool:
         assert self._document is not None
         snapped = self._document.snap_to_text(page, box)
-        self._page_view.canvas.set_selection(snapped)
+        self._show_move_selection(snapped)
         if snapped is None:
             self.statusBar().showMessage("Hier ist kein Text. Klicke auf ein Wort.", 4000)
             return False
         self.statusBar().showMessage(
-            "Markierung ziehen oder mit den Pfeiltasten verschieben (Umschalt = 10 pt).", 6000
+            "Markierung ziehen (Strg = ohne Einrasten) oder mit den Pfeiltasten verschieben "
+            "(Umschalt = 10 pt).",
+            6000,
         )
         self._page_view.canvas.setFocus()
         return False  # nothing changed yet
+
+    def _show_move_selection(self, box: Box | None) -> None:
+        alignment = None
+        if self._document is not None and box is not None:
+            alignment = self._document.alignment_context(self._current_page, box)
+        self._page_view.canvas.set_selection(box, alignment)
 
     def move_selection(self, dx: float, dy: float) -> bool:
         """Move the text selected with the move tool by (dx, dy) points."""
@@ -599,7 +607,7 @@ class MainWindow(QMainWindow):
         self._pending_selection = None
         self._page_view.show_image(image, self._zoom)
         if self._tool == TOOL_MOVE and selection is not None:
-            self._page_view.canvas.set_selection(selection)
+            self._show_move_selection(selection)
         if self._last_edit_box is not None:
             self._page_view.canvas.flash_box(self._last_edit_box)
             self._last_edit_box = None

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
+from src.core.alignment import AlignmentContext, Glyph, group_lines
 from src.core.font_reuse import append_text, load_encoder
 from src.core.fonts import (
     FontChoice,
@@ -17,6 +18,7 @@ from src.core.fonts import (
     normalize_font_name,
     system_fonts,
 )
+from src.core.geometry import Box
 
 MAX_UNDO_STEPS = 30
 
@@ -47,41 +49,6 @@ class RenderedPage:
     height: int
     stride: int
     samples: bytes
-
-
-@dataclass(frozen=True)
-class Box:
-    """Rectangle in PDF points, in the page orientation as displayed (rotation applied)."""
-
-    x0: float
-    y0: float
-    x1: float
-    y1: float
-
-    @property
-    def is_empty(self) -> bool:
-        return self.x1 - self.x0 < 1 or self.y1 - self.y0 < 1
-
-    def normalized(self) -> "Box":
-        return Box(
-            min(self.x0, self.x1),
-            min(self.y0, self.y1),
-            max(self.x0, self.x1),
-            max(self.y0, self.y1),
-        )
-
-    def intersects(self, other: "Box") -> bool:
-        return (
-            self.x0 < other.x1 and other.x0 < self.x1 and self.y0 < other.y1 and other.y0 < self.y1
-        )
-
-    def union(self, other: "Box") -> "Box":
-        return Box(
-            min(self.x0, other.x0),
-            min(self.y0, other.y0),
-            max(self.x1, other.x1),
-            max(self.y1, other.y1),
-        )
 
 
 Color = tuple[float, float, float]  # RGB, each 0..1
@@ -241,6 +208,37 @@ class PdfDocument:
         """Return the words touched by ``box``, separated by spaces."""
         box = box.normalized()
         return " ".join(text for word_box, text in self.words(index) if word_box.intersects(box))
+
+    def alignment_context(self, index: int, selection: Box) -> AlignmentContext:
+        """Split the text of a page into the selection and the rest, for alignment guides.
+
+        Only text that is displayed horizontally is considered.
+        """
+        moving: list[Glyph] = []
+        others: list[Glyph] = []
+        with self._lock:
+            page = self._doc[index]
+            matrix = page.rotation_matrix
+            # Same hit test as in move_text, so the guides fit what will really be moved.
+            selected = self._to_page_rect(page, selection)
+            for block in page.get_text("rawdict")["blocks"]:
+                for line in block.get("lines", []):
+                    dir_x, dir_y = line["dir"]
+                    if dir_x * matrix.a + dir_y * matrix.c < 0.999:
+                        continue
+                    for span in line["spans"]:
+                        for char in span["chars"]:
+                            if char["c"].isspace():
+                                continue
+                            bbox = pymupdf.Rect(char["bbox"])
+                            shown = bbox * matrix
+                            glyph = Glyph(
+                                Box(shown.x0, shown.y0, shown.x1, shown.y1),
+                                (pymupdf.Point(char["origin"]) * matrix).y,
+                                span["size"],
+                            )
+                            (moving if bbox.intersects(selected) else others).append(glyph)
+        return AlignmentContext(group_lines(moving), group_lines(others))
 
     # ----- editing ---------------------------------------------------------------
 

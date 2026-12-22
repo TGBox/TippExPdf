@@ -1,8 +1,9 @@
 """PDF business logic, independent of the GUI."""
 
+from src.core.alignment import AlignmentContext, Guide
 from src.core.fonts import FontChoice
+from src.core.geometry import Box
 from src.core.pdf_document import (
-    Box,
     Color,
     PdfDocument,
     PdfOpenError,
@@ -14,9 +15,11 @@ from src.core.pdf_document import (
 )
 
 __all__ = [
+    "AlignmentContext",
     "Box",
     "Color",
     "FontChoice",
+    "Guide",
     "PdfDocument",
     "PdfOpenError",
     "PdfSaveError",
