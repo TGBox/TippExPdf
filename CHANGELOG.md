@@ -1,8 +1,18 @@
 # Changelog
 
+## SemVer v0.3.0
+
+- 2026-12-22 (6ebe410): feat: add better preview for which element the help line is related to, fix: only allow for text on the zoomed image part to get referenced, except for when none is visible other than the selected text
+
 ## SemVer v0.2.0
 
-- 2026-12-21 (232e613): feat: add option to rotate, sort and delete pages
+- 2026-12-22 (f151432): Merge pull request #5 from TGBox/exe-build-and-result-name
+- 2026-12-22 (debe915): fix: fix spec file and fix file name suggestion when saving the changed file
+- 2026-12-22 (219b701): Merge pull request #4 from TGBox/text-alignment-guides
+- 2026-12-22 (cf90916): feat: add new text alignment snap helper, fix: fix testsuite
+- 2026-12-22 (380424e): feat: add alignment guides and snapping when moving text
+- 2026-12-21 (53f449c): Merge pull request #3 from TGBox/sort-rotate-delete
+- 2026-12-21 (2cd18cd): feat: add option to rotate, sort and delete pages
 
 ## SemVer v0.1.5
 

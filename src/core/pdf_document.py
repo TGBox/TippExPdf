@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
-from src.core.alignment import AlignmentContext, Glyph, group_lines
+from src.core.alignment import AlignmentContext, Glyph, group_lines, without_scripts
 from src.core.font_reuse import append_text, load_encoder
 from src.core.fonts import (
     FontChoice,
@@ -212,7 +212,7 @@ class PdfDocument:
     def alignment_context(self, index: int, selection: Box) -> AlignmentContext:
         """Split the text of a page into the selection and the rest, for alignment guides.
 
-        Only text that is displayed horizontally is considered.
+        Only text that is displayed horizontally is considered, without footnote numbers.
         """
         moving: list[Glyph] = []
         others: list[Glyph] = []
@@ -236,9 +236,13 @@ class PdfDocument:
                                 Box(shown.x0, shown.y0, shown.x1, shown.y1),
                                 (pymupdf.Point(char["origin"]) * matrix).y,
                                 span["size"],
+                                char["c"],
                             )
                             (moving if bbox.intersects(selected) else others).append(glyph)
-        return AlignmentContext(group_lines(moving), group_lines(others))
+        moving_lines, other_lines = group_lines(moving), group_lines(others)
+        return AlignmentContext(
+            without_scripts(moving_lines), without_scripts(other_lines, moving_lines)
+        )
 
     # ----- editing ---------------------------------------------------------------
 

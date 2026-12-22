@@ -8,6 +8,8 @@ from src.core import AlignmentContext, Box, Guide
 
 KEY_STEP = 1  # points per arrow key press
 SNAP_DISTANCE = 5  # pixels
+GUIDE_COLOR = "#db2777"  # pages are rendered light in both themes, so one color fits both
+MAX_LABEL_LENGTH = 40  # characters
 
 
 class PageCanvas(QWidget):
@@ -70,7 +72,12 @@ class PageCanvas(QWidget):
         if self._move_start is None:
             tolerance = max(tolerance, KEY_STEP / 2)
         offset = self._move_offset
-        return self._alignment.guides(offset.x(), offset.y(), tolerance)
+        return self._alignment.guides(offset.x(), offset.y(), tolerance, self._visible_box())
+
+    def _visible_box(self) -> Box | None:
+        """Part of the page that is scrolled into view, None if the canvas is not shown."""
+        visible = self.visibleRegion().boundingRect()
+        return None if visible.isEmpty() else self.to_box(QRectF(visible))
 
     def _drag_offset(self, event: QMouseEvent) -> QPointF:
         """Offset of the dragged selection in points. Snaps to other text unless Ctrl is held."""
@@ -79,7 +86,7 @@ class PageCanvas(QWidget):
         dx, dy = pixels.x() / self._zoom, pixels.y() / self._zoom
         free = event.modifiers() & Qt.KeyboardModifier.ControlModifier
         if self._alignment is not None and not free:
-            dx, dy = self._alignment.snap(dx, dy, SNAP_DISTANCE / self._zoom)
+            dx, dy = self._alignment.snap(dx, dy, SNAP_DISTANCE / self._zoom, self._visible_box())
         return QPointF(dx, dy)
 
     def flash_box(self, box: Box) -> None:
@@ -113,17 +120,55 @@ class PageCanvas(QWidget):
             painter.drawRect(self._drag_rect)
 
     def _paint_guides(self, painter: QPainter) -> None:
-        # Pages are rendered light in both themes, so one color fits both.
-        painter.setPen(QPen(QColor("#db2777"), 1))
+        """Draw each guide and mark the text it refers to."""
         z = self._zoom
         overhang = 6  # pixels
         for guide in self.alignment_guides():
+            color = QColor(GUIDE_COLOR)
+            painter.setPen(QPen(color, 1))
             position = guide.position * z
             start, end = guide.start * z - overhang, guide.end * z + overhang
             if guide.horizontal:
                 painter.drawLine(QPointF(start, position), QPointF(end, position))
             else:
                 painter.drawLine(QPointF(position, start), QPointF(position, end))
+            if guide.reference_visible:
+                rect = self._to_widget_rect(guide.reference.box).adjusted(-2, -1, 2, 1)
+                painter.drawRect(rect)
+                color.setAlpha(35)
+                painter.fillRect(rect, color)
+            else:
+                self._paint_reference_label(painter, guide)
+
+    def _paint_reference_label(self, painter: QPainter, guide: Guide) -> None:
+        """Name a text outside of the visible area where its guide leaves the view."""
+        view = QRectF(self.visibleRegion().boundingRect())
+        target = self._to_widget_rect(guide.reference.box)
+        if target.bottom() <= view.top():
+            arrow = "↑"
+        elif target.top() >= view.bottom():
+            arrow = "↓"
+        else:
+            arrow = "←" if target.right() <= view.left() else "→"
+        text = guide.reference.text
+        if len(text) > MAX_LABEL_LENGTH:
+            text = text[: MAX_LABEL_LENGTH - 1].rstrip() + "…"
+        label = f"{arrow} {text}"
+
+        metrics = painter.fontMetrics()
+        rect = QRectF(0, 0, metrics.horizontalAdvance(label) + 12, metrics.height() + 6)
+        # Next to the guide, at the side of the view where the text is.
+        rect.moveCenter(target.center())
+        if guide.horizontal:
+            rect.moveBottom(guide.position * self._zoom - 4)
+        else:
+            rect.moveLeft(guide.position * self._zoom + 4)
+        inner = view.adjusted(4, 4, -4, -4)
+        rect.moveLeft(max(inner.left(), min(rect.left(), inner.right() - rect.width())))
+        rect.moveTop(max(inner.top(), min(rect.top(), inner.bottom() - rect.height())))
+        painter.fillRect(rect, QColor(GUIDE_COLOR))
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
@@ -214,6 +259,9 @@ class PageView(QScrollArea):
         canvas_holder.setObjectName("canvasHolder")
         self._canvas_holder = canvas_holder
         self.canvas.setParent(canvas_holder)
+        # Guides depend on the visible part of the page.
+        self.verticalScrollBar().valueChanged.connect(self.canvas.update)
+        self.horizontalScrollBar().valueChanged.connect(self.canvas.update)
 
         self._placeholder = QLabel("PDF öffnen (Strg+O) oder Datei hierher ziehen")
         self._placeholder.setObjectName("placeholder")
