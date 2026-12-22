@@ -1,10 +1,6 @@
-import time
 from pathlib import Path
 
 import pytest
-from conftest import make_pdf
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
 
 from src.core import Box
 from src.ui.main_window import (
@@ -15,24 +11,7 @@ from src.ui.main_window import (
     TOOL_SELECT,
     MainWindow,
 )
-
-
-def wait_until(condition, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            raise TimeoutError
-        QApplication.processEvents()
-        time.sleep(0.01)
-
-
-@pytest.fixture
-def window(qapp, tmp_path: Path):
-    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    win = MainWindow(settings)
-    win._confirm_discard = lambda: True  # never block on a dialog in tests
-    yield win
-    win.close()
+from tests.helpers import make_pdf, wait_until
 
 
 def test_open_file_shows_pages_and_preview(window: MainWindow, sample_pdf: Path) -> None:

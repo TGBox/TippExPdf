@@ -43,7 +43,9 @@ uv run build
   Standardschrift. Der Rest der Zeile rückt passend nach links oder rechts.
 - **Verschieben** (`Strg+4`): Text markieren und mit der Maus ziehen oder mit den Pfeiltasten
   verschieben (1 pt, mit Umschalt 10 pt). Die Zeichen werden unverändert mit ihrer
-  Originalschrift verschoben.
+  Originalschrift verschoben. Pinke Hilfslinien zeigen, wenn die Grundlinie, die linke oder
+  die rechte Kante mit anderem Text auf der Seite übereinstimmt. Beim Ziehen rastet der Text
+  dort ein; mit gedrückter `Strg`-Taste lässt er sich frei verschieben.
 - Markieren per Mausziehen oder Klick auf ein Wort. „Am Text ausrichten“ passt die Markierung
   an die berührten Wörter an.
 - Rückgängig (`Strg+Z`) und Wiederholen (`Strg+Y`), Nachfrage bei ungespeicherten Änderungen
@@ -68,6 +70,8 @@ TippExPdf/
 │   ├── build.py
 │   ├── tools.py
 │   ├── core/              # PDF-Logik ohne GUI-Abhängigkeit
+│   │   ├── alignment.py   # Hilfslinien beim Verschieben
+│   │   ├── geometry.py
 │   │   └── pdf_document.py
 │   └── ui/                # Qt-Oberfläche
 │       ├── main_window.py
