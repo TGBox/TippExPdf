@@ -44,8 +44,10 @@ uv run build
 - **Verschieben** (`Strg+4`): Text markieren und mit der Maus ziehen oder mit den Pfeiltasten
   verschieben (1 pt, mit Umschalt 10 pt). Die Zeichen werden unverändert mit ihrer
   Originalschrift verschoben. Pinke Hilfslinien zeigen, wenn die Grundlinie, die linke oder
-  die rechte Kante mit anderem Text auf der Seite übereinstimmt. Beim Ziehen rastet der Text
-  dort ein; mit gedrückter `Strg`-Taste lässt er sich frei verschieben.
+  die rechte Kante mit anderem Text auf der Seite übereinstimmt. Der Bezugstext ist dabei pink
+  umrandet. Beim Ziehen rastet der Text dort ein; mit gedrückter `Strg`-Taste lässt er sich frei
+  verschieben. Text im sichtbaren Ausschnitt hat Vorrang. Passt dort nichts, zählt auch Text
+  außerhalb; ein Schild am Rand nennt ihn dann. Fußnotenziffern sind keine Bezugspunkte.
 - Markieren per Mausziehen oder Klick auf ein Wort. „Am Text ausrichten“ passt die Markierung
   an die berührten Wörter an.
 - Rückgängig (`Strg+Z`) und Wiederholen (`Strg+Y`), Nachfrage bei ungespeicherten Änderungen
