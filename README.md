@@ -30,7 +30,7 @@ uv run build
 - PDF öffnen (Menü, `Strg+O`, Drag & Drop oder als Startparameter)
 - Seitenliste mit Vorschaubildern und Seitenvorschau mit Zoom
 - Speichern und „Speichern unter“ ohne Neukomprimierung von Bildern und Schriften. Das
-  erste Speichern fragt immer nach einem Dateinamen (Vorschlag: `name_bearbeitet.pdf`),
+  erste Speichern fragt immer nach einem Dateinamen (Vorschlag: `name-angepasst.pdf`),
   damit das Original nicht versehentlich überschrieben wird.
 - **Überdecken** (`Strg+1`): Bereich mit einer frei wählbaren Farbe übermalen. Der Text
   darunter bleibt in der Datei erhalten und kann z. B. noch kopiert werden.
