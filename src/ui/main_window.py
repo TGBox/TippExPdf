@@ -1,5 +1,6 @@
 """Main editor window: page list on the left, page preview in the center."""
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSettings, QSize, Qt, QThread, Signal
@@ -53,6 +54,11 @@ class MainWindow(QMainWindow):
 
     def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
+        icon = QApplication.windowIcon()
+        if icon.isNull():
+            icon = app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         self._settings = settings or QSettings()
         self._document: PdfDocument | None = None
         self._document_id = 0
@@ -362,7 +368,7 @@ class MainWindow(QMainWindow):
         if self._saved_as_in_session:
             suggestion = current
         else:
-            suggestion = current.with_name(current.stem + "_bearbeitet.pdf")
+            suggestion = current.with_name(current.stem + "-angepasst.pdf")
         path, _ = QFileDialog.getSaveFileName(self, "Speichern unter", str(suggestion), PDF_FILTER)
         return Path(path) if path else None
 
@@ -700,6 +706,18 @@ def _thumbnail_icon(pixmap: QPixmap) -> QIcon:
     icon.addPixmap(pixmap, QIcon.Mode.Normal)
     icon.addPixmap(pixmap, QIcon.Mode.Selected)
     return icon
+
+
+def resource_path(relative: str | Path) -> Path:
+    """Resolve a resource path for source runs and PyInstaller builds."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+    return base / relative
+
+
+def app_icon() -> QIcon:
+    """Return the application icon, or an empty QIcon if missing."""
+    path = resource_path(Path("assets") / "TippEx.ico")
+    return QIcon(str(path)) if path.is_file() else QIcon()
 
 
 def application_settings() -> QSettings:

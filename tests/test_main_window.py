@@ -209,7 +209,7 @@ def test_first_save_asks_for_new_name_and_keeps_original(
     window.set_tool(TOOL_REMOVE)
     window.apply_tool(word_box(window, "geheim"))
 
-    target = tmp_path / "words_bearbeitet.pdf"
+    target = tmp_path / "words-angepasst.pdf"
     asked = []
     window._ask_save_path = lambda: asked.append(True) or target
     assert window.save()
@@ -238,3 +238,21 @@ def test_toolbar_has_separate_save_as_button(window: MainWindow) -> None:
     toolbar = window.findChild(QToolBar, "mainToolbar")
     assert window._save_as_action in toolbar.actions()
     assert window._save_action in toolbar.actions()
+
+
+def test_window_has_app_icon(window: MainWindow) -> None:
+    icon = window.windowIcon()
+    assert not icon.isNull()
+    assert bool(icon.availableSizes())
+
+
+def test_resource_path_uses_meipass_when_frozen(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import sys
+
+    from src.ui.main_window import resource_path
+
+    assert resource_path(Path("assets") / "TippEx.ico").is_file()
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert resource_path("assets/TippEx.ico") == tmp_path / "assets" / "TippEx.ico"
