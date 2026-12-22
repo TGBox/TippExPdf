@@ -240,6 +240,25 @@ def test_toolbar_has_separate_save_as_button(window: MainWindow) -> None:
     assert window._save_action in toolbar.actions()
 
 
+def test_menu_entries_have_distinct_icons(window: MainWindow) -> None:
+    actions = [*window._icon_actions.values(), *window._tool_actions.values()]
+    images = [act.icon().pixmap(32, 32).toImage() for act in actions]
+    for index, image in enumerate(images):
+        assert not image.isNull()
+        assert all(image != other for other in images[index + 1 :])
+
+
+def test_icons_follow_theme(window: MainWindow) -> None:
+    before = window._save_action.icon().pixmap(32, 32).toImage()
+    window.toggle_theme()
+    assert window._save_action.icon().pixmap(32, 32).toImage() != before
+
+
+def test_tooltips_name_action_and_shortcut(window: MainWindow) -> None:
+    assert window._undo_action.toolTip().startswith("Rückgängig (")
+    assert "Text im Bereich" in window._tool_actions[TOOL_REMOVE].toolTip()
+
+
 def test_window_has_app_icon(window: MainWindow) -> None:
     icon = window.windowIcon()
     assert not icon.isNull()

@@ -1,8 +1,13 @@
 # Changelog
 
+## SemVer v0.4.0
+
+- 2026-12-22 (7e92083): fix: overhaul ui
+
 ## SemVer v0.3.0
 
-- 2026-12-22 (6ebe410): feat: add better preview for which element the help line is related to, fix: only allow for text on the zoomed image part to get referenced, except for when none is visible other than the selected text
+- 2026-12-22 (d2918d3): Merge pull request #6 from TGBox/help-line-optimize
+- 2026-12-22 (71c9dae): feat: add better preview for which element the help line is related to, fix: only allow for text on the zoomed image part to get referenced, except for when none is visible other than the selected text
 
 ## SemVer v0.2.0
 
