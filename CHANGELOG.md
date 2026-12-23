@@ -1,8 +1,13 @@
 # Changelog
 
+## SemVer v0.5.0
+
+- 2026-12-23 (ac6aea5): feat: add new features
+
 ## SemVer v0.4.0
 
-- 2026-12-22 (7e92083): fix: overhaul ui
+- 2026-12-22 (dacac97): Merge pull request #7 from TGBox/ui-overhaul
+- 2026-12-22 (e56ace3): fix: overhaul ui
 
 ## SemVer v0.3.0
 

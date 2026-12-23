@@ -71,11 +71,23 @@ def base14_font(name: str, flags: int) -> str:
     return family + suffix
 
 
+# Display name -> PyMuPDF code of the fonts that are always available.
+BUILTIN_FONTS = {
+    f"{family}{style}": code
+    for family, codes in (
+        ("Helvetica", ("helv", "hebo", "heit", "hebi")),
+        ("Times", ("tiro", "tibo", "tiit", "tibi")),
+        ("Courier", ("cour", "cobo", "coit", "cobi")),
+    )
+    for style, code in zip(("", " Fett", " Kursiv", " Fett Kursiv"), codes, strict=True)
+}
+
+
 @dataclass(frozen=True)
 class FontChoice:
     """Font to use for inserted text."""
 
-    source: str  # "original", "system" or "fallback"
+    source: str  # "original", "system", "builtin" or "fallback"
     display_name: str
     refname: str  # resource name used on the page
     buffer: bytes | None = None  # font file to embed
@@ -99,6 +111,7 @@ class SystemFontIndex:
     def __init__(self, directories: list[Path] | None = None) -> None:
         self._directories = directories
         self._index: dict[str, Path] | None = None
+        self._names: set[str] = set()
         self._lock = threading.Lock()
 
     def preload(self) -> None:
@@ -110,6 +123,11 @@ class SystemFontIndex:
             if self._index is None:
                 self._index = self._build()
             return self._index.get(normalize_font_name(name))
+
+    def names(self) -> list[str]:
+        """Names of all installed fonts, including the style, e.g. "Arial Bold"."""
+        self.find("")  # makes sure the index is built
+        return sorted(self._names, key=str.casefold)
 
     def _build(self) -> dict[str, Path]:
         index: dict[str, Path] = {}
@@ -125,6 +143,8 @@ class SystemFontIndex:
                 except (pymupdf.mupdf.FzErrorBase, RuntimeError, ValueError):
                     log.debug("Skipping unreadable font %s", path)
                     continue
+                if font_name:
+                    self._names.add(font_name)
                 for key in (normalize_font_name(font_name), normalize_font_name(path.stem)):
                     index.setdefault(key, path)
         return index

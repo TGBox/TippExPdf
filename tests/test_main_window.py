@@ -11,6 +11,7 @@ from src.ui.main_window import (
     TOOL_SELECT,
     MainWindow,
 )
+from src.ui.text_dialog import TextFormat
 from tests.helpers import make_pdf, wait_until
 
 
@@ -141,7 +142,7 @@ def test_edit_tool_replaces_word(window: MainWindow, words_pdf: Path) -> None:
     window.open_file(words_pdf)
     window.set_tool(TOOL_EDIT)
     asked = []
-    window._ask_new_text = lambda current, _style: asked.append(current) or "offen"
+    window._ask_text_change = lambda current, _style: asked.append(current) or TextFormat("offen")
     assert window.apply_tool(word_box(window, "geheim"))
     assert asked == ["geheim"]
     assert all_text(window) == "Hallo offen Welt"
@@ -151,7 +152,7 @@ def test_edit_tool_replaces_word(window: MainWindow, words_pdf: Path) -> None:
 def test_edit_tool_cancel_changes_nothing(window: MainWindow, words_pdf: Path) -> None:
     window.open_file(words_pdf)
     window.set_tool(TOOL_EDIT)
-    window._ask_new_text = lambda current, _style: None
+    window._ask_text_change = lambda current, _style: None
     assert not window.apply_tool(word_box(window, "geheim"))
     assert not window.document.is_modified
 

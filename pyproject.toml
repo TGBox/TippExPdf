@@ -1,6 +1,6 @@
 [project]
 name = "TippExPdf"
-version = "0.4.0"
+version = "0.5.0"
 description = "A python based GUI App for altering PDF files."
 requires-python = ">=3.11"
 license = "AGPL-3.0-or-later"

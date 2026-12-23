@@ -234,3 +234,25 @@ def test_parse_to_unicode_handles_chars_ranges_and_ligatures() -> None:
     assert "fi" not in codes  # ligature is skipped
     assert (codes["0"], codes["1"], codes["2"]) == (0x10, 0x11, 0x12)
     assert codes["€"] == 0x20 and codes["ä"] == 0x21
+
+
+def test_repeated_edits_do_not_blow_up_the_file(
+    tmp_path: Path, no_system_fonts: SystemFontIndex
+) -> None:
+    document = PdfDocument(make_font_pdf(tmp_path / "a.pdf"), no_system_fonts)
+
+    def saved_size() -> int:
+        return len(document._doc.tobytes(garbage=3, deflate=True))
+
+    document.move_text(0, word(document, "Euro"), 0, 1)
+    before = saved_size()
+    for number in range(12):
+        document.move_text(0, word(document, "Euro"), 1, 0)
+        document.replace_text(
+            0,
+            word(document, "Betrag" if number % 2 == 0 else "Summe"),
+            "Summe" if number % 2 == 0 else "Betrag",
+        )
+    assert saved_size() < before + 5000
+    assert sorted(document.text_in(0, Box(0, 0, 595, 125)).split()) == ["120", "Betrag", "Euro"]
+    document.close()

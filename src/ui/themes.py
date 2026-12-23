@@ -44,6 +44,7 @@ _TOOL_COLORS = {
         "remove": ("#dc2626", "#fee2e2"),
         "edit": ("#2563eb", "#dbeafe"),
         "move": ("#0f766e", "#ccfbf1"),
+        "insert": ("#7c3aed", "#ede9fe"),
     },
     Theme.DARK: {
         "select": ("#d4d4d8", "#3f3f46"),
@@ -51,6 +52,7 @@ _TOOL_COLORS = {
         "remove": ("#f87171", "#450a0a"),
         "edit": ("#60a5fa", "#172554"),
         "move": ("#2dd4bf", "#042f2e"),
+        "insert": ("#a78bfa", "#2e1065"),
     },
 }
 
@@ -103,6 +105,23 @@ def stylesheet(theme: Theme) -> str:
     QScrollArea#pageView, QScrollArea#pageView > QWidget > QWidget {{
         background: {c["canvas"]};
     }}
+    QCheckBox::indicator {{
+        width: 14px; height: 14px; border: 1px solid {c["muted"]}; border-radius: 3px;
+        background: {c["panel"]};
+    }}
+    QCheckBox::indicator:checked {{ background: {c["accent"]}; border-color: {c["accent"]}; }}
+    QLineEdit, QPlainTextEdit {{
+        background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 4px;
+        padding: 4px 6px;
+    }}
+    QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {c["accent"]}; }}
+    QPushButton {{
+        background: {c["panel"]}; border: 1px solid {c["border"]}; border-radius: 4px;
+        padding: 5px 12px;
+    }}
+    QPushButton:hover {{ background: {c["hover"]}; }}
+    QPushButton:default {{ border-color: {c["accent"]}; }}
+    QPushButton:disabled {{ color: {c["disabled"]}; }}
     QWidget#canvasHolder {{ background: {c["canvas"]}; }}
     QLabel#placeholder {{ color: {c["muted"]}; font-size: 16px; background: transparent; }}
     """

@@ -28,7 +28,7 @@ uv run build
 ## Funktionen
 
 - PDF öffnen (Menü, `Strg+O`, Drag & Drop oder als Startparameter)
-- Seitenliste mit Vorschaubildern und Seitenvorschau mit Zoom
+- Seitenliste mit Vorschaubildern und Seitenvorschau mit Zoom (auch `Strg` + Mausrad)
 - Speichern und „Speichern unter“ ohne Neukomprimierung von Bildern und Schriften. Das
   erste Speichern fragt immer nach einem Dateinamen (Vorschlag: `name-angepasst.pdf`),
   damit das Original nicht versehentlich überschrieben wird.
@@ -40,7 +40,10 @@ uv run build
   neuen Text eingeben. Der neue Text bekommt Größe, Farbe und Grundlinie des alten. Als
   Schrift wird die im PDF eingebettete verwendet. Fehlen ihr Zeichen (häufig bei
   Teilschriften), nimmt die App die gleichnamige installierte Schrift, sonst eine ähnliche
-  Standardschrift. Der Rest der Zeile rückt passend nach links oder rechts.
+  Standardschrift. Schrift, Größe und Farbe lassen sich im Dialog auch frei wählen. Der Rest
+  der Zeile rückt passend nach. In rechtsbündigen Spalten, z. B. bei Beträgen, bleibt die rechte
+  Kante stehen und der Text wächst nach links. Stößt er an den Nachbartext, weist die
+  Statuszeile darauf hin.
 - **Verschieben** (`Strg+4`): Text markieren und mit der Maus ziehen oder mit den Pfeiltasten
   verschieben (1 pt, mit Umschalt 10 pt). Die Zeichen werden unverändert mit ihrer
   Originalschrift verschoben. Pinke Hilfslinien zeigen, wenn die Grundlinie, die linke oder
@@ -48,15 +51,28 @@ uv run build
   umrandet. Beim Ziehen rastet der Text dort ein; mit gedrückter `Strg`-Taste lässt er sich frei
   verschieben. Text im sichtbaren Ausschnitt hat Vorrang. Passt dort nichts, zählt auch Text
   außerhalb; ein Schild am Rand nennt ihn dann. Fußnotenziffern sind keine Bezugspunkte.
+- **Text einfügen** (`Strg+5`): Auf die Stelle klicken, an der die Grundlinie beginnt, und Text,
+  Schrift, Größe und Farbe wählen. Mehrere Zeilen sind möglich.
+- Links bleiben erhalten und wandern mit, wenn ihr Text geändert oder verschoben wird.
+- **Suchen und ersetzen** (`Strg+F`, weiter mit `F3`): alle Seiten durchsuchen, Treffer einzeln
+  oder alle auf einmal ersetzen. Begriffe, die auf zwei Zeilen umbrochen sind, werden nicht
+  gefunden. Senkrechter Text wird gefunden, aber nicht ersetzt.
+- **Seiten** drehen, löschen und verschieben, auch mehrere auf einmal: in der Seitenleiste
+  auswählen (`Strg` oder `Umschalt` für mehrere) und das Menü „Seiten“, die rechte Maustaste oder
+  Ziehen mit der Maus verwenden.
+- **PDF einfügen** (`Strg+Umschalt+I`): Alle Seiten einer oder mehrerer Dateien nach der aktuellen
+  Seite einfügen. Lesezeichen der eingefügten Dateien werden nicht übernommen.
 - Markieren per Mausziehen oder Klick auf ein Wort. „Am Text ausrichten“ passt die Markierung
   an die berührten Wörter an.
-- Rückgängig (`Strg+Z`) und Wiederholen (`Strg+Y`), Nachfrage bei ungespeicherten Änderungen
+- Rückgängig (`Strg+Z`) und Wiederholen (`Strg+Y`), Nachfrage bei ungespeicherten Änderungen.
+  Möglich sind bis zu 30 Schritte. Bei großen Dateien sind es weniger, mindestens aber 3, damit
+  der Arbeitsspeicher reicht (Obergrenze 512 MB).
 - Symbole in Menüs und Werkzeugleiste. Jedes Bearbeitungswerkzeug hat eine eigene Farbe, der
   Tooltip nennt Funktion und Tastenkürzel.
 - Seitenleiste und Werkzeugleiste lassen sich verschieben, abdocken oder ausblenden
 - Helles und dunkles Design, Vollbild mit `F11`, deutsche Standarddialoge
 
-Geplant: Seitenfunktionen, Zusammenfügen, Formulare und Stempel.
+Geplant: Formulare und Stempel.
 
 ## Framework
 
@@ -75,13 +91,22 @@ TippExPdf/
 │   ├── tools.py
 │   ├── core/              # PDF-Logik ohne GUI-Abhängigkeit
 │   │   ├── alignment.py   # Hilfslinien beim Verschieben
+│   │   ├── columns.py     # Rechtsbündige Spalten erkennen
+│   │   ├── font_reuse.py  # Eingebettete Schriften weiterverwenden
+│   │   ├── fonts.py       # Schriftauswahl
 │   │   ├── geometry.py
-│   │   └── pdf_document.py
+│   │   ├── links.py       # Links beim Bearbeiten erhalten
+│   │   ├── pdf_document.py
+│   │   ├── text_runs.py   # Text einer Seite lesen und durchsuchen
+│   │   └── text_stamp.py  # Text unverändert versetzen
 │   └── ui/                # Qt-Oberfläche
 │       ├── icons.py       # Symbole für Menüs und Werkzeugleiste
 │       ├── main_window.py
+│       ├── page_list.py   # Seitenleiste
 │       ├── page_view.py
 │       ├── render_worker.py
+│       ├── search_bar.py
+│       ├── text_dialog.py # Text ändern und einfügen
 │       └── themes.py
 ├── tests/
 ├── LICENSE

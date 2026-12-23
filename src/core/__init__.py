@@ -5,11 +5,14 @@ from src.core.fonts import FontChoice
 from src.core.geometry import Box
 from src.core.pdf_document import (
     Color,
+    PageEditError,
     PdfDocument,
     PdfOpenError,
     PdfSaveError,
     RenderedPage,
+    ReplaceAllResult,
     TextEditError,
+    TextMatch,
     TextReplacement,
     TextStyle,
 )
@@ -20,11 +23,14 @@ __all__ = [
     "Color",
     "FontChoice",
     "Guide",
+    "PageEditError",
     "PdfDocument",
     "PdfOpenError",
     "PdfSaveError",
     "RenderedPage",
+    "ReplaceAllResult",
     "TextEditError",
+    "TextMatch",
     "TextReplacement",
     "TextStyle",
 ]
