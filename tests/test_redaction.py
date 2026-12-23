@@ -39,6 +39,10 @@ def word_box(document: PdfDocument, page: int, word: str) -> Box:
     return next(box for box, text in document.words(page) if text == word)
 
 
+def texts(document: PdfDocument, page: int) -> list[str]:
+    return [text for _, text in document.words(page)]
+
+
 def is_black(path: Path, page: int, box: Box, tolerance: int = 0) -> bool:
     with pymupdf.open(path) as doc:
         clip = pymupdf.Rect(box.x0, box.y0, box.x1, box.y1)
@@ -111,8 +115,9 @@ def test_nothing_is_left_in_the_saved_file(leaky_pdf: Path, tmp_path: Path, in_p
     assert_gone(target, SECRET)
     assert target.read_bytes().count(b"%%EOF") == 1  # no old revisions
     assert is_black(target, 0, box)
+    # Visible words can still be copied, also on the redacted page.
+    assert set(texts(document, 0)) == {"Name", "Ende", "Neuer", "Stand"}
     # The other page keeps its text, its visible form value and its link.
-    assert document.words(0) == []
     assert [text for _, text in document.words(1)] == ["Zweite", "Seite", "Sichtbar"]
     with pymupdf.open(target) as doc:
         assert [link["page"] for link in doc[1].get_links()] == [0]
@@ -210,8 +215,8 @@ def test_image_pixels_are_destroyed(tmp_path: Path) -> None:
 def test_real_files(name: str, tmp_path: Path) -> None:
     target = tmp_path / name
     document = PdfDocument(DATA / name)
-    words = [(box, text) for box, text in document.words(0) if re.fullmatch(r"\w{7,}", text)]
-    box, word = words[0]
+    words = document.words(0)
+    box, word = next((box, text) for box, text in words if re.fullmatch(r"\w{7,}", text))
     document.mark_for_redaction(0, box)
     before = document.render_page(0, 300 / 72)
     document.save_as(target)
@@ -219,14 +224,22 @@ def test_real_files(name: str, tmp_path: Path) -> None:
     assert_gone(target, word)
     assert is_black(target, 0, box)
     assert before == after  # the preview shows exactly what is saved
-    with pymupdf.open(target) as doc:
-        assert not doc.get_page_fonts(0)
 
-    # Redacting the page again does not degrade it.
+    # All other words can be copied, at the same place as before.
+    kept = [(b, text) for b, text in words if text != word]
+    assert sorted(texts(document, 0)) == sorted(text for _, text in kept)
+    for old, text in kept:
+        assert any(
+            text == new_text and new.x0 == pytest.approx(old.x0, abs=4) and new.intersects(old)
+            for new, new_text in document.words(0)
+        )
+
+    # Redacting the page again degrades neither picture nor text.
     document.mark_for_redaction(0, Box(0, 0, 5, 5))
     expected = document.render_page(0, 300 / 72)
     document.save()
     assert document.render_page(0, 300 / 72) == expected
+    assert sorted(texts(document, 0)) == sorted(text for _, text in kept)
     document.close()
 
 
@@ -241,3 +254,57 @@ def test_large_images_are_stored_as_jpeg(tmp_path: Path, monkeypatch) -> None:
         assert doc.extract_image(doc.get_page_images(0)[0][0])["ext"] == "jpeg"
     # JPEG noise from the white surroundings; the content was blackened before compression.
     assert is_black(tmp_path / "out.pdf", 0, box, tolerance=40)
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_scan_with_text_layer(tmp_path: Path, rotation: int) -> None:
+    """The text layer may be out of place or exist twice."""
+    source, target = tmp_path / "scan.pdf", tmp_path / "out.pdf"
+    with pymupdf.open() as printed, pymupdf.open() as doc:
+        paper = printed.new_page()
+        paper.insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14)
+        paper.insert_text((72, 200), "Weiterer lesbarer Text", fontsize=14)
+        page = doc.new_page()
+        page.insert_image(page.rect, pixmap=paper.get_pixmap(dpi=200))
+        page.insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14, render_mode=3)
+        page.insert_text((72, 200), "Weiterer lesbarer Text", fontsize=14, render_mode=3)
+        page.insert_text((80, 203), SECRET, fontsize=14, render_mode=3)
+        page.set_rotation(rotation)
+        doc.save(source)
+    document = PdfDocument(source)
+    redact_word(document, 0, SECRET)
+    document.save_as(target)
+    assert_gone(target, SECRET)
+    assert {"Name", "Ende", "Weiterer", "Text"} <= set(texts(document, 0))
+    document.close()
+
+
+def test_hidden_text_is_not_kept(tmp_path: Path) -> None:
+    source, target = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 100), "Sichtbar weg", fontsize=14)
+        page.insert_text((72, 200), "Weissertext", fontsize=14, color=(1, 1, 1))
+        page.insert_text((72, 300), "Unsichtbar", fontsize=14, render_mode=3)
+        page.insert_text((72, 400), "Verdeckt", fontsize=14)
+        page.draw_rect((60, 380, 300, 410), color=None, fill=(1, 1, 0))
+        doc.save(source)
+    document = PdfDocument(source)
+    redact_word(document, 0, "weg")
+    document.save_as(target)
+    assert texts(document, 0) == ["Sichtbar"]
+    assert_gone(target, "Weissertext", "Unsichtbar", "Verdeckt")
+    document.close()
+
+
+def test_partly_covered_word_is_not_copyable(tmp_path: Path) -> None:
+    source, target = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14)
+        doc.save(source)
+    document = PdfDocument(source)
+    box = word_box(document, 0, SECRET)
+    document.mark_for_redaction(0, Box(box.x0 + 30, box.y0, box.x0 + 35, box.y1))
+    document.save_as(target)
+    assert texts(document, 0) == ["Name", "Ende"]
+    document.close()

@@ -294,7 +294,7 @@ def test_redact_tool_blackens_and_saves(
     assert window.save_as(tmp_path / "out.pdf")
     assert "endgültig entfernt" in window.statusBar().currentMessage()
     assert not window._undo_action.isEnabled()
-    assert window.document.words(0) == [] and window.document.words(1)
+    assert [text for _, text in window.document.words(0)] == ["1"]  # of "Testseite 1"
 
 
 def test_redact_tool_covers_everything_marked(window: MainWindow, sample_pdf: Path) -> None:

@@ -57,8 +57,10 @@ uv run build
   Speichern lässt sich die Schwärzung rückgängig machen. Beim Speichern werden die Inhalte
   endgültig entfernt:
   - Jede Seite mit einer Schwärzung wird durch ein Bild (300 dpi) ersetzt, in dem die Stellen
-    schwarz sind. Text, Links, Kommentare und Formularfelder gibt es auf diesen Seiten nicht
-    mehr. Sie lassen sich deshalb nicht mehr durchsuchen. Andere Seiten behalten ihren Text.
+    schwarz sind. Links, Kommentare und Formularfelder gibt es auf diesen Seiten nicht mehr.
+  - Der übrige sichtbare Text dieser Seiten wird als unsichtbare Textebene neu geschrieben. Er
+    lässt sich weiter markieren, kopieren und durchsuchen, aber nicht mehr sinnvoll ändern.
+    Im Zweifel fehlt ein Wort in der Textebene, z. B. wenn es nur teilweise geschwärzt wurde.
   - Aus dem ganzen Dokument verschwinden Metadaten, Lesezeichen, Sprungmarken, Anhänge,
     Skripte, Signaturen und Barrierefreiheits-Angaben, weil sie dieselben Daten enthalten
     können. Formularfelder auf anderen Seiten werden zu normalem Text.
@@ -111,6 +113,7 @@ TippExPdf/
 │   │   ├── links.py       # Links beim Bearbeiten erhalten
 │   │   ├── pdf_document.py
 │   │   ├── redaction.py   # Inhalte sicher schwärzen
+│   │   ├── text_layer.py  # Kopierbarer Text für geschwärzte Seiten
 │   │   ├── text_runs.py   # Text einer Seite lesen und durchsuchen
 │   │   └── text_stamp.py  # Text unverändert versetzen
 │   └── ui/                # Qt-Oberfläche

@@ -2,15 +2,18 @@
 
 Deleting only the marked objects is not safe enough: the same data may exist again as hidden
 OCR text, alternative text, vector outlines, form values and so on. So a page with marks is
-rendered, the marked pixels are blackened, and the page is rebuilt from nothing but that image.
-What cannot be seen on the page is not in the file anymore. Document-wide data that may repeat
-page content, e.g. metadata and bookmarks, is dropped as well.
+rendered, the marked pixels are blackened, and the page is rebuilt from that image. The words
+outside of the marks are written again as an invisible layer, so that they can be copied (see
+``text_layer``). Document-wide data that may repeat page content, e.g. metadata and bookmarks,
+is dropped as well.
 """
 
 import math
 import re
 
 import pymupdf
+
+from src.core.text_layer import remaining_words, write_layer
 
 # Private page entry with the marked areas in unrotated page coordinates. Being part of the
 # document, the marks follow their page when it is moved, and undo/redo covers them.
@@ -91,6 +94,7 @@ def _replace_by_image(doc: pymupdf.Document, index: int) -> None:
     zoom = min(_DPI / 72, math.sqrt(_MAX_PIXELS / (size.width * size.height)))
     pixmap = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
     blacken_marks(doc, page, pixmap, zoom)
+    words = remaining_words(page, _marks(doc, page), pixmap, zoom)
     image = pixmap.tobytes("png")
     if len(image) > _MAX_LOSSLESS_BYTES:
         image = pixmap.tobytes("jpg", jpg_quality=90)
@@ -112,6 +116,7 @@ def _replace_by_image(doc: pymupdf.Document, index: int) -> None:
     # One image pixel per rendered pixel, so that redacting the page again loses no quality.
     area = pymupdf.Rect(0, 0, pixmap.width / zoom, pixmap.height / zoom)
     page.insert_image(area, stream=image, keep_proportion=False)
+    write_layer(page, words)
 
 
 def _drop_document_data(doc: pymupdf.Document) -> None:

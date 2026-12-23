@@ -230,7 +230,7 @@ class MainWindow(QMainWindow):
                 TOOL_REDACT,
                 "Schwärzen",
                 "Ctrl+6",
-                "Wort oder Bereich markieren. Beim Speichern endgültig entfernt, Seite wird Bild.",
+                "Wort oder Bereich markieren. Der Inhalt wird beim Speichern endgültig entfernt.",
             ),
         ):
             act = action(text, lambda _=False, t=tool: self.set_tool(t), QKeySequence(key))
