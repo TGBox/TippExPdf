@@ -7,6 +7,7 @@ from src.ui.main_window import (
     TOOL_COVER,
     TOOL_EDIT,
     TOOL_MOVE,
+    TOOL_REDACT,
     TOOL_REMOVE,
     TOOL_SELECT,
     MainWindow,
@@ -276,3 +277,30 @@ def test_resource_path_uses_meipass_when_frozen(
     assert resource_path(Path("assets") / "TippEx.ico").is_file()
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     assert resource_path("assets/TippEx.ico") == tmp_path / "assets" / "TippEx.ico"
+
+
+def test_redact_tool_blackens_and_saves(
+    window: MainWindow, sample_pdf: Path, tmp_path: Path
+) -> None:
+    window.open_file(sample_pdf)
+    window.set_tool(TOOL_REDACT)
+    assert not window.apply_tool(Box(300, 500, 300.5, 500.5))  # click on empty space
+    box = window.document.words(0)[0][0]
+    x, y = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    assert window.apply_tool(Box(x, y, x + 1, y + 1))  # click on a word
+    assert window._undo_action.isEnabled()
+    # Further words can still be clicked before saving.
+    assert window.document.words(0)
+    assert window.save_as(tmp_path / "out.pdf")
+    assert "endgültig entfernt" in window.statusBar().currentMessage()
+    assert not window._undo_action.isEnabled()
+    assert window.document.words(0) == [] and window.document.words(1)
+
+
+def test_redact_tool_covers_everything_marked(window: MainWindow, sample_pdf: Path) -> None:
+    window.open_file(sample_pdf)
+    window.set_tool(TOOL_REDACT)
+    window.apply_tool(Box(60, 90, 400, 400))  # larger than the text in it
+    page = window.document.render_page(0, 1)
+    offset = 390 * page.stride + 390 * 3
+    assert page.samples[offset : offset + 3] == b"\0\0\0"
