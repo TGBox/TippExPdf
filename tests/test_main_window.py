@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pymupdf
 import pytest
 
 from src.core import Box
@@ -304,3 +305,17 @@ def test_redact_tool_covers_everything_marked(window: MainWindow, sample_pdf: Pa
     page = window.document.render_page(0, 1)
     offset = 390 * page.stride + 390 * 3
     assert page.samples[offset : offset + 3] == b"\0\0\0"
+
+
+def test_saving_tells_which_pages_lost_their_ocr_text(window: MainWindow, tmp_path: Path) -> None:
+    source = tmp_path / "scan.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.draw_rect((70, 80, 90, 110), fill=(0, 0, 0))
+        page.insert_text((72, 100), "Erkannt", fontsize=14, render_mode=3)
+        doc.save(source)
+    window.open_file(source)
+    window.set_tool(TOOL_REDACT)
+    window.apply_tool(Box(300, 300, 350, 350))
+    assert window.save_as(tmp_path / "out.pdf")
+    assert "Auf Seite 1 ist Text" in window.statusBar().currentMessage()

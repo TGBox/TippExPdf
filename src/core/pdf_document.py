@@ -260,6 +260,8 @@ class PdfDocument:
         self._state_id = 0
         self._next_state_id = 1
         self._saved_state_id = 0
+        # Pages whose text could not be kept copyable safely by the last redaction.
+        self.pages_with_lost_text: list[int] = []
 
     @staticmethod
     def _open_file(path: Path) -> pymupdf.Document:
@@ -887,7 +889,8 @@ class PdfDocument:
 
     def _save_in_place(self) -> None:
         if has_marks(self._doc):
-            self._rewrite_in_place(redacted_copy(self._doc))
+            redacted, self.pages_with_lost_text = redacted_copy(self._doc)
+            self._rewrite_in_place(redacted)
             self._clear_history()
             return
         is_file_backed = bool(self._doc.name) and Path(self._doc.name) == self.path
@@ -924,13 +927,14 @@ class PdfDocument:
                 return
             try:
                 redacting = has_marks(self._doc)
-                source = redacted_copy(self._doc) if redacting else self._doc
+                source, lost_text = redacted_copy(self._doc) if redacting else (self._doc, [])
                 source.save(path, garbage=3, deflate=True)
                 self._doc.close()
                 if redacting:
                     source.close()
                 self._doc = pymupdf.open(path)
                 if redacting:
+                    self.pages_with_lost_text = lost_text
                     self._clear_history()
             except Exception as exc:  # PyMuPDF raises several unrelated exception types
                 raise PdfSaveError(str(exc)) from exc

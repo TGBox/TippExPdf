@@ -519,7 +519,14 @@ class MainWindow(QMainWindow):
             self._page_view.canvas.set_selection(None)
             self._refresh_all_pages()
             message += ". Die geschwärzten Inhalte sind endgültig entfernt."
-        self.statusBar().showMessage(message, 8000 if redacting else 3000)
+            lost = self._document.pages_with_lost_text
+            if lost:
+                numbers = ", ".join(str(index + 1) for index in lost)
+                message += (
+                    f" Auf Seite {numbers} ist Text zur Sicherheit nicht mehr kopierbar"
+                    " (z. B. Texterkennung eines Scans)."
+                )
+        self.statusBar().showMessage(message, 20000 if redacting else 3000)
         self._update_ui_state()
         return True
 

@@ -225,6 +225,7 @@ def test_real_files(name: str, tmp_path: Path) -> None:
     assert is_black(target, 0, box)
     assert before == after  # the preview shows exactly what is saved
 
+    assert document.pages_with_lost_text == []
     # All other words can be copied, at the same place as before.
     kept = [(b, text) for b, text in words if text != word]
     assert sorted(texts(document, 0)) == sorted(text for _, text in kept)
@@ -258,7 +259,7 @@ def test_large_images_are_stored_as_jpeg(tmp_path: Path, monkeypatch) -> None:
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
 def test_scan_with_text_layer(tmp_path: Path, rotation: int) -> None:
-    """The text layer may be out of place or exist twice."""
+    """The OCR text may be out of place, exist twice or be misread, so none of it is kept."""
     source, target = tmp_path / "scan.pdf", tmp_path / "out.pdf"
     with pymupdf.open() as printed, pymupdf.open() as doc:
         paper = printed.new_page()
@@ -269,13 +270,15 @@ def test_scan_with_text_layer(tmp_path: Path, rotation: int) -> None:
         page.insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14, render_mode=3)
         page.insert_text((72, 200), "Weiterer lesbarer Text", fontsize=14, render_mode=3)
         page.insert_text((80, 203), SECRET, fontsize=14, render_mode=3)
+        page.insert_text((200, 104), "Gehelmrat", fontsize=14, render_mode=3)
         page.set_rotation(rotation)
         doc.save(source)
     document = PdfDocument(source)
     redact_word(document, 0, SECRET)
     document.save_as(target)
-    assert_gone(target, SECRET)
-    assert {"Name", "Ende", "Weiterer", "Text"} <= set(texts(document, 0))
+    assert_gone(target, SECRET, "Gehelmrat", "Weiterer")
+    assert texts(document, 0) == []
+    assert document.pages_with_lost_text == [0]
     document.close()
 
 
@@ -307,4 +310,26 @@ def test_partly_covered_word_is_not_copyable(tmp_path: Path) -> None:
     document.mark_for_redaction(0, Box(box.x0 + 30, box.y0, box.x0 + 35, box.y1))
     document.save_as(target)
     assert texts(document, 0) == ["Name", "Ende"]
+    document.close()
+
+
+def test_ocr_text_drawn_below_the_scan_is_not_kept(tmp_path: Path) -> None:
+    """Visible text next to it, e.g. a stamp, must not make it look visible."""
+    source, target = tmp_path / "scan.pdf", tmp_path / "out.pdf"
+    with pymupdf.open() as printed, pymupdf.open() as doc:
+        paper = printed.new_page()
+        paper.insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14)
+        page = doc.new_page()
+        page.insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14)
+        page.insert_text((75, 303), "Gehelmrat", fontsize=14)
+        page.insert_image(page.rect, pixmap=paper.get_pixmap(dpi=200))
+        page.insert_text((72, 300), "Eingangsstempel", fontsize=14)
+        page.insert_text((72, 400), "Digital", fontsize=14)
+        doc.save(source)
+    document = PdfDocument(source)
+    redact_word(document, 0, SECRET)
+    document.save_as(target)
+    assert_gone(target, SECRET, "Gehelmrat")
+    assert texts(document, 0) == ["Digital"]
+    assert document.pages_with_lost_text == [0]
     document.close()

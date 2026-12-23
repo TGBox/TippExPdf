@@ -71,30 +71,34 @@ def blacken_marks(
             pixmap.set_rect(area, (0, 0, 0))
 
 
-def redacted_copy(doc: pymupdf.Document) -> pymupdf.Document:
+def redacted_copy(doc: pymupdf.Document) -> tuple[pymupdf.Document, list[int]]:
     """Return a copy in which the content of all marked areas no longer exists.
+
+    The second value lists the pages that lost further copyable text for safety.
 
     The copy still contains unreferenced objects. It has to be saved with ``garbage=3``.
     """
     copy = pymupdf.open("pdf", doc.tobytes())
+    incomplete = []
     try:
         for index in range(copy.page_count):
-            if _marks(copy, copy[index]):
-                _replace_by_image(copy, index)
+            if _marks(copy, copy[index]) and _replace_by_image(copy, index):
+                incomplete.append(index)
         _drop_document_data(copy)
     except Exception:
         copy.close()
         raise
-    return copy
+    return copy, incomplete
 
 
-def _replace_by_image(doc: pymupdf.Document, index: int) -> None:
+def _replace_by_image(doc: pymupdf.Document, index: int) -> bool:
+    """Rebuild a page. Returns True if text outside of the marks cannot be copied anymore."""
     page = doc[index]
     size = page.rect
     zoom = min(_DPI / 72, math.sqrt(_MAX_PIXELS / (size.width * size.height)))
     pixmap = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
     blacken_marks(doc, page, pixmap, zoom)
-    words = remaining_words(page, _marks(doc, page), pixmap, zoom)
+    words, omitted = remaining_words(page, _marks(doc, page), pixmap, zoom)
     image = pixmap.tobytes("png")
     if len(image) > _MAX_LOSSLESS_BYTES:
         image = pixmap.tobytes("jpg", jpg_quality=90)
@@ -117,6 +121,7 @@ def _replace_by_image(doc: pymupdf.Document, index: int) -> None:
     area = pymupdf.Rect(0, 0, pixmap.width / zoom, pixmap.height / zoom)
     page.insert_image(area, stream=image, keep_proportion=False)
     write_layer(page, words)
+    return omitted
 
 
 def _drop_document_data(doc: pymupdf.Document) -> None:

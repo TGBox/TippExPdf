@@ -1,8 +1,12 @@
 """Invisible text for redacted pages, so that their remaining text can still be copied.
 
 The text layer is written from scratch, like the one of a scanned document. Nothing of the
-original text objects is reused. In case of doubt a word is left out: it stays readable in
-the image of the page, but cannot be copied.
+original text objects is reused.
+
+Only text that is demonstrably part of the picture is taken over. The OCR layer of a scan is not:
+it may be out of place, exist twice or be misread, so parts of a blackened word could survive
+next to the mark. In case of doubt a word is left out: it stays readable in the image of the
+page, but cannot be copied.
 """
 
 from dataclasses import dataclass
@@ -13,7 +17,10 @@ from src.core.text_stamp import append_content
 
 _FLAGS = pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_IGNORE_ACTUALTEXT
 _LINE_OVERLAP = 0.15  # share of the box height that may reach into neighboring lines
-_MIN_SECRET_LENGTH = 4  # shorter words are too common to be left out everywhere
+_CORE_INSET = 0.25  # the core of a box contains ink of its own word, but of no other line
+_PAINTED = 16 | 32  # character flags of filled and stroked text
+_LAYER_FONT = "TxLayer"
+_OWN_FONTS = (_LAYER_FONT, "TxE")  # resource names of all fonts this app adds
 
 
 @dataclass(frozen=True)
@@ -37,38 +44,51 @@ class _Char:
     direction: tuple[float, float]
     size: float
     line: int
+    painted: bool  # False for invisible text
 
 
 def remaining_words(
     page: pymupdf.Page, marks: list[pymupdf.Rect], picture: pymupdf.Pixmap, zoom: float
-) -> list[LayerWord]:
+) -> tuple[list[LayerWord], bool]:
     """Words of a page that may be copied after the marked areas were blackened.
 
-    ``picture`` is the blackened rendering of the page.
+    ``picture`` is the blackened rendering of the page. The second value tells whether text
+    outside of the marks was left out for safety.
     """
     words = _words(page)
-    touched = [any(_touches(word, mark) for mark in marks) for word in words]
-    secrets = {
-        key
-        for word, hit in zip(words, touched, strict=True)
-        if hit and (len(key := _key(word)) >= _MIN_SECRET_LENGTH or any(map(str.isdigit, key)))
-    }
+    own_layer = _has_only_own_fonts(page)
     without_text = _picture_without_text(page, zoom)
-    result = []
-    for word, hit in zip(words, touched, strict=True):
-        if hit:
+    boxes = [_word_box(word) for word in words]
+    texts = ["".join(char.text for char in word) for word in words]
+    result, omitted = [], False
+    for index, (word, box) in enumerate(zip(words, boxes, strict=True)):
+        if any(_touches(word, mark) for mark in marks):
             continue
-        shown = _word_box(word) * page.rotation_matrix * zoom
-        area = pymupdf.IRect(shown) & picture.irect
-        rows = _rows(picture, area)
-        if not _has_ink(rows):
+        area = pymupdf.IRect(box * page.rotation_matrix * zoom) & picture.irect
+        if not _has_ink(_rows(picture, area)):
             continue  # hidden, e.g. white or covered text
-        # Text that does not contribute to the picture, e.g. the OCR layer of a scan, may be
-        # out of place or exist twice. So it must not repeat anything that was blackened.
-        if rows == _rows(without_text, area) and _repeats(_key(word), secrets):
-            continue
-        result.append(_layer_word(word, page.rotation_matrix))
-    return result
+        core = _core(word, box)
+        core_area = pymupdf.IRect(core * page.rotation_matrix * zoom) & picture.irect
+        visible = all(char.painted for char in word) and _rows(picture, core_area) != _rows(
+            without_text, core_area
+        )
+        # Where different texts overlap, the picture does not tell which one is visible.
+        ambiguous = any(
+            other.intersects(core) and texts[number] != texts[index]
+            for number, other in enumerate(boxes)
+            if number != index
+        )
+        # Our own layer from an earlier redaction only holds text that was visible.
+        if (visible and not ambiguous) or (own_layer and not word[0].painted):
+            result.append(_layer_word(word, page.rotation_matrix))
+        else:
+            omitted = True
+    return result, omitted
+
+
+def _has_only_own_fonts(page: pymupdf.Page) -> bool:
+    names = [font[4] for font in page.get_fonts(full=True)]
+    return bool(names) and all(name.startswith(_OWN_FONTS) for name in names)
 
 
 def _words(page: pymupdf.Page) -> list[list[_Char]]:
@@ -109,6 +129,7 @@ def _words(page: pymupdf.Page) -> list[list[_Char]]:
                 line["dir"],
                 span["size"],
                 number,
+                bool(span["char_flags"] & _PAINTED) and span["alpha"] > 0,
             )
         )
     return [word for word in words if word]
@@ -146,14 +167,14 @@ def _word_box(word: list[_Char]) -> pymupdf.Rect:
     )
 
 
-def _key(word: list[_Char]) -> str:
-    return "".join(char.text for char in word if char.text.isalnum()).casefold()
-
-
-def _repeats(key: str, secrets: set[str]) -> bool:
-    return any(
-        secret in key or (key in secret and len(key) >= _MIN_SECRET_LENGTH) for secret in secrets
-    )
+def _core(word: list[_Char], box: pymupdf.Rect) -> pymupdf.Rect:
+    """Middle of a word, across its writing direction."""
+    direction = word[0].direction
+    if abs(direction[0]) >= abs(direction[1]):
+        inset = box.height * _CORE_INSET
+        return box + (0, inset, 0, -inset)
+    inset = box.width * _CORE_INSET
+    return box + (inset, 0, -inset, 0)
 
 
 def _picture_without_text(page: pymupdf.Page, zoom: float) -> pymupdf.Pixmap:
@@ -227,14 +248,14 @@ def write_layer(page: pymupdf.Page, words: list[LayerWord]) -> None:
         x, y = word.start[0], page.rect.height - word.start[1]
         dx, dy = word.direction
         content.append(
-            f"/TxLayer{name} {word.size:.3f} Tf {100 * width / natural:.3f} Tz "
+            f"/{_LAYER_FONT}{name} {word.size:.3f} Tf {100 * width / natural:.3f} Tz "
             f"{dx:.5f} {-dy:.5f} {dy:.5f} {dx:.5f} {x:.3f} {y:.3f} Tm <{glyphs}> Tj"
         )
     if not content:
         return
     for name, font in fonts.items():
-        if any(line.startswith(f"/TxLayer{name} ") for line in content):
-            page.insert_font(fontname=f"TxLayer{name}", fontbuffer=font.buffer)
+        if any(line.startswith(f"/{_LAYER_FONT}{name} ") for line in content):
+            page.insert_font(fontname=f"{_LAYER_FONT}{name}", fontbuffer=font.buffer)
     stream = "q BT 3 Tr\n" + "\n".join(content) + "\nET Q\n"
     append_content(page.parent, page, stream.encode())
 
