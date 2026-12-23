@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.5.1
+
+- 2026-12-23 (917c211): feat: add new ci.yml
+
 ## SemVer v0.5.0
 
-- 2026-12-23 (ac6aea5): feat: add new features
+- 2026-12-23 (7c74ac8): feat: add new features
 
 ## SemVer v0.4.0
 
