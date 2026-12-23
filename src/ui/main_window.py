@@ -1,9 +1,10 @@
 """Main editor window: page list on the left, page preview in the center."""
 
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSettings, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QByteArray, QPoint, QPointF, QSettings, QSize, Qt, QThread, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -21,32 +22,44 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QDockWidget,
     QFileDialog,
-    QInputDialog,
     QLabel,
-    QListView,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QToolBar,
     QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
 
-from src.core import Box, PdfDocument, PdfOpenError, PdfSaveError, TextEditError
+from src.core import (
+    Box,
+    FontChoice,
+    PageEditError,
+    PdfDocument,
+    PdfOpenError,
+    PdfSaveError,
+    TextEditError,
+    TextMatch,
+    TextStyle,
+)
 from src.ui.icons import line_icon, swatch_icon
+from src.ui.page_list import THUMBNAIL_WIDTH, PageList
 from src.ui.page_view import PageView
 from src.ui.render_worker import RenderWorker
+from src.ui.search_bar import SearchBar
+from src.ui.text_dialog import TextDialog, TextFormat
 from src.ui.themes import Theme, color, stylesheet, tool_color
 
 APP_TITLE = "TippExPdf"
+OVERLAP_WARNING = " Achtung: Der Text stößt an den Nachbartext oder den Seitenrand."
 ZOOM_LEVELS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
-THUMBNAIL_WIDTH = 120
 PDF_FILTER = "PDF-Dateien (*.pdf)"
 TOOL_SELECT = "select"
 TOOL_COVER = "cover"
 TOOL_REMOVE = "remove"
 TOOL_EDIT = "edit"
 TOOL_MOVE = "move"
+TOOL_INSERT = "insert"
 
 
 class MainWindow(QMainWindow):
@@ -54,6 +67,7 @@ class MainWindow(QMainWindow):
     _request_page = Signal(object, int, int, float)
     _request_thumbnails = Signal(object, int, float)
     _request_thumbnail = Signal(object, int, int, float)
+    _request_search = Signal(object, int, str, bool)
 
     def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
@@ -72,6 +86,12 @@ class MainWindow(QMainWindow):
         self._tool = TOOL_SELECT
         self._last_edit_box: Box | None = None
         self._pending_selection: Box | None = None
+        self._zoom_anchor: tuple[QPointF, QPointF] | None = None  # page point, viewport position
+        self._search_request_id = 0
+        self._matches: list[TextMatch] = []
+        self._current_match: int | None = None
+        self._preferred_match: int | None = None  # match to activate after the next search
+        self._scroll_to_match = False
         self._saved_as_in_session = False  # False: "Speichern" asks for a file name first
         self._cover_color = QColor(str(self._settings.value("cover_color", "#ffffff")))
 
@@ -92,33 +112,46 @@ class MainWindow(QMainWindow):
         self._request_page.connect(self._worker.render_page)
         self._request_thumbnails.connect(self._worker.render_thumbnails)
         self._request_thumbnail.connect(self._worker.render_thumbnail)
+        self._request_search.connect(self._worker.search)
+        self._worker.search_finished.connect(self._on_search_finished)
         self._worker.page_rendered.connect(self._on_page_rendered)
         self._worker.thumbnail_rendered.connect(self._on_thumbnail_rendered)
         self._render_thread.finished.connect(self._worker.deleteLater)
         self._render_thread.start()
 
     def _setup_widgets(self) -> None:
-        self._page_list = QListWidget()
-        self._page_list.setIconSize(QSize(THUMBNAIL_WIDTH, int(THUMBNAIL_WIDTH * 1.42)))
-        self._page_list.setViewMode(QListView.ViewMode.IconMode)
-        self._page_list.setFlow(QListView.Flow.TopToBottom)
-        self._page_list.setWrapping(False)
-        self._page_list.setMovement(QListView.Movement.Static)
-        self._page_list.setSpacing(6)
-        self._page_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._page_list.setMinimumWidth(THUMBNAIL_WIDTH + 48)
+        self._page_list = PageList()
+        self._page_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._page_list.customContextMenuRequested.connect(self._show_page_menu)
+        self._page_list.pages_dropped.connect(self.move_pages_to)
+        self._page_list.itemSelectionChanged.connect(self._update_page_actions)
         self._page_list.currentRowChanged.connect(self._on_page_selected)
 
         self._page_view = PageView()
         self._page_view.canvas.area_selected.connect(self._on_area_selected)
         self._page_view.canvas.move_requested.connect(self.move_selection)
+        self._page_view.zoom_requested.connect(self.zoom_at)
+
+        self._search_bar = SearchBar()
+        self._search_bar.hide()
+        self._search_bar.query_changed.connect(self._on_query_changed)
+        self._search_bar.step_requested.connect(self.step_match)
+        self._search_bar.replace_requested.connect(self.replace_match)
+        self._search_bar.replace_all_requested.connect(self.replace_all)
+        self._search_bar.closed.connect(self.close_search)
 
         # The page list is a dock: it can be moved to the other side, floated or hidden.
         self._pages_dock = QDockWidget("Seiten", self)
         self._pages_dock.setObjectName("pagesDock")
         self._pages_dock.setWidget(self._page_list)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self._pages_dock)
-        self.setCentralWidget(self._page_view)
+        center = QWidget()
+        layout = QVBoxLayout(center)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._search_bar)
+        layout.addWidget(self._page_view)
+        self.setCentralWidget(center)
 
         self._page_label = QLabel()
         self._zoom_label = QLabel()
@@ -186,6 +219,12 @@ class MainWindow(QMainWindow):
                 "Ctrl+4",
                 "Text ziehen (Strg: ohne Einrasten) oder mit Pfeiltasten schieben (Umschalt: 10 pt).",
             ),
+            (
+                TOOL_INSERT,
+                "Text einfügen",
+                "Ctrl+5",
+                "Auf die Stelle klicken, an der neuer Text auf der Grundlinie beginnen soll.",
+            ),
         ):
             act = action(text, lambda _=False, t=tool: self.set_tool(t), QKeySequence(key))
             act.setCheckable(True)
@@ -205,6 +244,54 @@ class MainWindow(QMainWindow):
         self._snap_action.setIconText("Ausrichten")
         self._snap_action.setStatusTip("Markierung auf die berührten Wörter anpassen")
 
+        self._search_action = action(
+            "Suchen und ersetzen …", self.open_search, QKeySequence(S.Find)
+        )
+        self._search_action.setIconText("Suchen")
+        self._find_next_action = action("Nächster Treffer", lambda: self.step_match(1), "F3")
+        self._find_previous_action = action(
+            "Vorheriger Treffer", lambda: self.step_match(-1), "Shift+F3"
+        )
+
+        self._rotate_left_action = action(
+            "Nach links drehen", lambda: self.rotate_pages(-90), "Ctrl+Shift+R"
+        )
+        self._rotate_right_action = action(
+            "Nach rechts drehen", lambda: self.rotate_pages(90), "Ctrl+R"
+        )
+        self._page_up_action = action(
+            "Nach vorne schieben", lambda: self.shift_pages(-1), "Ctrl+Shift+Up"
+        )
+        self._page_down_action = action(
+            "Nach hinten schieben", lambda: self.shift_pages(1), "Ctrl+Shift+Down"
+        )
+        self._delete_pages_action = action("Seiten löschen", self.delete_pages, "Del")
+        # Only while the page list has the focus, so that the key is harmless elsewhere.
+        self._delete_pages_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        self._page_list.addAction(self._delete_pages_action)
+        self._insert_pdf_action = action("PDF einfügen …", self.insert_pdf_dialog, "Ctrl+Shift+I")
+        self._page_actions = [
+            self._rotate_left_action,
+            self._rotate_right_action,
+            self._page_up_action,
+            self._page_down_action,
+            self._delete_pages_action,
+            self._insert_pdf_action,
+        ]
+        for act, tip in zip(
+            self._page_actions,
+            (
+                "Ausgewählte Seiten gegen den Uhrzeigersinn drehen",
+                "Ausgewählte Seiten im Uhrzeigersinn drehen",
+                "Ausgewählte Seiten eine Position nach vorne schieben",
+                "Ausgewählte Seiten eine Position nach hinten schieben",
+                "Ausgewählte Seiten aus dem Dokument löschen",
+                "Alle Seiten anderer PDF-Dateien nach der aktuellen Seite einfügen",
+            ),
+            strict=True,
+        ):
+            act.setStatusTip(tip)
+
         self._fullscreen_action = action("Vollbild", self.toggle_fullscreen, QKeySequence("F11"))
         self._fullscreen_action.setCheckable(True)
         self._dark_action = action("Dunkles Design", self.toggle_theme)
@@ -220,6 +307,15 @@ class MainWindow(QMainWindow):
             "undo": self._undo_action,
             "redo": self._redo_action,
             "snap": self._snap_action,
+            "search": self._search_action,
+            "find_next": self._find_next_action,
+            "find_previous": self._find_previous_action,
+            "rotate_left": self._rotate_left_action,
+            "rotate_right": self._rotate_right_action,
+            "page_up": self._page_up_action,
+            "page_down": self._page_down_action,
+            "delete_pages": self._delete_pages_action,
+            "insert_pdf": self._insert_pdf_action,
             "previous": self._prev_action,
             "next": self._next_action,
             "zoom_in": self._zoom_in_action,
@@ -244,9 +340,20 @@ class MainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu("&Bearbeiten")
         edit_menu.addActions([self._undo_action, self._redo_action])
         edit_menu.addSeparator()
+        edit_menu.addActions(
+            [self._search_action, self._find_next_action, self._find_previous_action]
+        )
+        edit_menu.addSeparator()
         edit_menu.addActions(list(self._tool_actions.values()))
         edit_menu.addSeparator()
         edit_menu.addActions([self._color_action, self._snap_action])
+
+        self._pages_menu = self.menuBar().addMenu("&Seiten")
+        self._pages_menu.addActions([self._rotate_left_action, self._rotate_right_action])
+        self._pages_menu.addSeparator()
+        self._pages_menu.addActions([self._page_up_action, self._page_down_action])
+        self._pages_menu.addSeparator()
+        self._pages_menu.addActions([self._insert_pdf_action, self._delete_pages_action])
 
         view_menu = self.menuBar().addMenu("&Ansicht")
         view_menu.addActions(
@@ -272,6 +379,10 @@ class MainWindow(QMainWindow):
         toolbar_toggle.setText("Werkzeugleiste")
         view_menu.addAction(toolbar_toggle)
 
+    def _show_page_menu(self, position: QPoint) -> None:
+        if self._page_list.itemAt(position) is not None:
+            self._pages_menu.popup(self._page_list.viewport().mapToGlobal(position))
+
     def _create_toolbar(self) -> QToolBar:
         toolbar = self.addToolBar("Werkzeuge")
         toolbar.setObjectName("mainToolbar")
@@ -286,6 +397,7 @@ class MainWindow(QMainWindow):
             history,
             list(self._tool_actions.values()),
             [self._color_action, self._snap_action],
+            [self._search_action],
             navigation,
             zoom,
         )
@@ -337,20 +449,10 @@ class MainWindow(QMainWindow):
         self._document_id += 1
         self._settings.setValue("last_dir", str(path.parent))
 
-        self._page_list.blockSignals(True)
-        placeholder = QPixmap(THUMBNAIL_WIDTH, int(THUMBNAIL_WIDTH * 1.42))
-        placeholder.fill(Qt.GlobalColor.white)
-        for index in range(document.page_count):
-            item = QListWidgetItem(_thumbnail_icon(placeholder), f"Seite {index + 1}")
-            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-            self._page_list.addItem(item)
-        self._page_list.blockSignals(False)
-
-        width, _ = document.page_size(0)
-        self._request_thumbnails.emit(document, self._document_id, THUMBNAIL_WIDTH / width)
         self._current_page = 0
-        self._page_list.setCurrentRow(0)
+        self._sync_page_list([0], 0)
         self._render_current_page()
+        self._request_all_thumbnails()
         self._update_ui_state()
         return True
 
@@ -365,6 +467,7 @@ class MainWindow(QMainWindow):
         self._document_id += 1  # invalidates thumbnails still in flight
         self._page_list.clear()
         self._page_view.show_placeholder()
+        self.close_search()
         self._update_ui_state()
         return True
 
@@ -441,6 +544,8 @@ class MainWindow(QMainWindow):
         self._tool = tool
         self._tool_actions[tool].setChecked(True)
         self._page_view.canvas.set_selecting_enabled(tool != TOOL_SELECT)
+        if tool == TOOL_INSERT:
+            self.statusBar().showMessage(self._tool_actions[tool].statusTip(), 6000)
 
     def choose_cover_color(self) -> None:
         color = QColorDialog.getColor(self._cover_color, self, "Farbe zum Überdecken")
@@ -453,11 +558,10 @@ class MainWindow(QMainWindow):
         self._update_color_icon()
 
     def _update_color_icon(self) -> None:
-        self._color_action.setIcon(
-            swatch_icon(
-                self._cover_color, color(self._theme, "muted"), color(self._theme, "disabled")
-            )
-        )
+        self._color_action.setIcon(self._swatch(self._cover_color))
+
+    def _swatch(self, fill: QColor) -> QIcon:
+        return swatch_icon(fill, color(self._theme, "muted"), color(self._theme, "disabled"))
 
     def _update_icons(self) -> None:
         disabled = color(self._theme, "disabled")
@@ -466,6 +570,12 @@ class MainWindow(QMainWindow):
         for tool, act in self._tool_actions.items():
             act.setIcon(line_icon(tool, tool_color(self._theme, tool), disabled))
         self._update_color_icon()
+        for name, button in (
+            ("find_previous", self._search_bar.previous_button),
+            ("find_next", self._search_bar.next_button),
+            ("close", self._search_bar.close_button),
+        ):
+            button.setIcon(line_icon(name, color(self._theme, "text"), disabled))
         # Qt's own arrow for hidden toolbar entries is hard to see on the dark theme.
         overflow = self.findChild(QToolButton, "qt_toolbar_ext_button")
         if overflow is not None:
@@ -481,6 +591,8 @@ class MainWindow(QMainWindow):
             return self._edit_text(page, target)
         if self._tool == TOOL_MOVE:
             return self._select_for_move(page, target)
+        if self._tool == TOOL_INSERT:
+            return self._insert_text(page, target.x0, target.y1)
         if self._snap_action.isChecked():
             snapped = self._document.snap_to_text(page, target)
             if snapped is not None:
@@ -517,27 +629,32 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(str(exc), 6000)
             return False
         current = self._document.text_in(page, target)
-        new_text = self._ask_new_text(current, f"{style.font}, {style.size:.1f} pt")
-        if new_text is None or new_text == current:
+        change = self._ask_text_change(current, style)
+        if change is None or change == TextFormat(current):
             return False
         try:
-            result = self._document.replace_text(page, target, new_text)
+            result = self._document.replace_text(
+                page,
+                target,
+                change.text,
+                font=change.font,
+                size=change.size,
+                color=_rgb(change.color) if change.color is not None else None,
+            )
         except TextEditError as exc:
             self.statusBar().showMessage(str(exc), 6000)
             return False
 
-        font = result.font
-        if font.source == "original":
-            message = "Text geändert (Originalschrift)."
-        elif font.source == "system":
-            message = (
-                "Text geändert. Die eingebettete Schrift war unvollständig, "
-                f"verwendet wurde „{font.display_name}“ von deinem System."
-            )
+        if change.text.strip():
+            message = _font_message("Text geändert", result.font)
         else:
-            message = f"Text geändert mit Ersatzschrift „{font.display_name}“."
-        if result.moved_rest_of_line:
+            message = "Text gelöscht."
+        if result.right_aligned:
+            message += " Die Spalte bleibt rechtsbündig."
+        elif result.moved_rest_of_line:
             message += " Der Rest der Zeile wurde passend verschoben."
+        if result.overlaps:
+            message += OVERLAP_WARNING
         self.statusBar().showMessage(message, 10000)
         self._last_edit_box = target
         self._refresh_after_edit([page])
@@ -578,34 +695,307 @@ class MainWindow(QMainWindow):
         self._refresh_after_edit([self._current_page])
         return True
 
-    def _ask_new_text(self, current: str, style_description: str) -> str | None:
-        text, ok = QInputDialog.getText(
-            self, "Text ändern", f"Neuer Text ({style_description}):", text=current
+    def _ask_text_change(self, current: str, style: TextStyle) -> TextFormat | None:
+        dialog = TextDialog(
+            self,
+            "Text ändern",
+            TextFormat(current, None, style.size, QColor.fromRgbF(*style.color)),
+            self._available_fonts(),
+            self._swatch,
+            original_font=style.font,
         )
-        return text if ok else None
+        return dialog.result_format() if dialog.exec() else None
+
+    def _insert_text(self, page: int, x: float, y: float) -> bool:
+        assert self._document is not None
+        new = self._ask_new_text()
+        if new is None or not new.text.strip():
+            return False
+        self._settings.setValue("insert_font", new.font)
+        self._settings.setValue("insert_size", new.size)
+        self._settings.setValue("insert_color", new.color.name())
+        font = self._document.insert_text(page, x, y, new.text, new.font, new.size, _rgb(new.color))
+        self.statusBar().showMessage(
+            _font_message("Text eingefügt", font)
+            + " Mit „Verschieben“ (Strg+4) lässt er sich ausrichten.",
+            10000,
+        )
+        self._refresh_after_edit([page])
+        return True
+
+    def _ask_new_text(self) -> TextFormat | None:
+        """Ask for text to insert. The style defaults to the one used last."""
+        initial = TextFormat(
+            "",
+            str(self._settings.value("insert_font", "Helvetica")),
+            float(self._settings.value("insert_size", 11)),
+            QColor(str(self._settings.value("insert_color", "#000000"))),
+        )
+        dialog = TextDialog(self, "Text einfügen", initial, self._available_fonts(), self._swatch)
+        return dialog.result_format() if dialog.exec() else None
+
+    def _available_fonts(self) -> list[str]:
+        assert self._document is not None
+        # Right after the start, the list of installed fonts may still be in progress.
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            return self._document.available_fonts()
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def undo(self) -> None:
         if self._document is not None and self._document.can_undo:
             self._document.undo()
-            self._refresh_after_edit(range(self._document.page_count))
+            self._refresh_all_pages()
 
     def redo(self) -> None:
         if self._document is not None and self._document.can_redo:
             self._document.redo()
-            self._refresh_after_edit(range(self._document.page_count))
+            self._refresh_all_pages()
 
     def _on_area_selected(self, box: Box) -> None:
         self.apply_tool(box)
 
-    def _refresh_after_edit(self, pages) -> None:
+    def _refresh_after_edit(self, pages: Iterable[int]) -> None:
+        """Update everything after the content of some pages changed."""
         assert self._document is not None
-        width, _ = self._document.page_size(0)
+        self._render_current_page()
         for index in pages:
             self._request_thumbnail.emit(
-                self._document, self._document_id, index, THUMBNAIL_WIDTH / width
+                self._document, self._document_id, index, self._thumbnail_zoom()
             )
-        self._render_current_page()
+        self._start_search()
         self._update_ui_state()
+
+    def _refresh_all_pages(self, selected: list[int] | None = None) -> None:
+        """Update everything after pages may have been added, removed or moved.
+
+        The first page of ``selected`` is shown; by default, the page number stays the same.
+        """
+        assert self._document is not None
+        selected = selected or [min(self._current_page, self._document.page_count - 1)]
+        self._current_page = selected[0]
+        self._sync_page_list(selected, self._current_page)
+        self._render_current_page()
+        self._request_all_thumbnails()
+        self._start_search()
+        self._update_ui_state()
+
+    def _sync_page_list(self, selected: list[int], current: int) -> None:
+        assert self._document is not None
+        self._page_list.blockSignals(True)
+        self._page_list.set_page_count(self._document.page_count)
+        self._page_list.select_pages(selected, current)
+        self._page_list.blockSignals(False)
+
+    def _thumbnail_zoom(self) -> float:
+        assert self._document is not None
+        return THUMBNAIL_WIDTH / self._document.page_size(0)[0]
+
+    def _request_all_thumbnails(self) -> None:
+        self._request_thumbnails.emit(self._document, self._document_id, self._thumbnail_zoom())
+
+    # ----- pages -----------------------------------------------------------------
+
+    def selected_pages(self) -> list[int]:
+        if self._document is None:
+            return []
+        return self._page_list.selected_pages() or [self._current_page]
+
+    def rotate_pages(self, degrees: int) -> None:
+        pages = self.selected_pages()
+        if self._document is None:
+            return
+        self._page_view.canvas.set_selection(None)
+        self._document.rotate_pages(pages, degrees)
+        shown = self._current_page if self._current_page in pages else pages[0]
+        self._refresh_all_pages([shown, *(page for page in pages if page != shown)])
+        self.statusBar().showMessage(f"{_page_count_text(len(pages))} gedreht", 3000)
+
+    def delete_pages(self) -> None:
+        pages = self.selected_pages()
+        if self._document is None:
+            return
+        try:
+            self._document.delete_pages(pages)
+        except PageEditError as exc:
+            self.statusBar().showMessage(str(exc), 6000)
+            return
+        self._page_view.canvas.set_selection(None)
+        self._refresh_all_pages([min(pages[0], self._document.page_count - 1)])
+        self.statusBar().showMessage(
+            f"{_page_count_text(len(pages))} gelöscht. Rückgängig mit Strg+Z.", 6000
+        )
+
+    def shift_pages(self, step: int) -> None:
+        """Move the selected pages one position up (-1) or down (+1)."""
+        pages = self.selected_pages()
+        if self._document is None:
+            return
+        target = pages[0] - 1 if step < 0 else pages[-1] + 2
+        if 0 <= target <= self._document.page_count:
+            self.move_pages_to(target)
+
+    def move_pages_to(self, target: int) -> None:
+        """Move the selected pages in front of the page ``target``."""
+        if self._document is None:
+            return
+        pages = self.selected_pages()
+        new_pages = self._document.move_pages(pages, target)
+        if new_pages != pages:
+            self._page_view.canvas.set_selection(None)
+            self._refresh_all_pages(new_pages)
+            self.statusBar().showMessage(f"{_page_count_text(len(pages))} verschoben", 3000)
+
+    def insert_pdf_dialog(self) -> None:
+        start_dir = str(self._settings.value("last_dir", str(Path.home())))
+        paths, _ = QFileDialog.getOpenFileNames(self, "PDF einfügen", start_dir, PDF_FILTER)
+        if paths:
+            self.insert_pdfs([Path(path) for path in paths])
+
+    def insert_pdfs(self, paths: list[Path]) -> bool:
+        """Insert all pages of other files after the current page."""
+        if self._document is None:
+            return False
+        target = self._current_page + 1
+        try:
+            count = self._document.insert_pdfs(paths, target)
+        except PdfOpenError as exc:
+            QMessageBox.warning(self, APP_TITLE, f"Die Datei konnte nicht eingefügt werden:\n{exc}")
+            return False
+        if not count:
+            return False
+        self._page_view.canvas.set_selection(None)
+        self._refresh_all_pages(list(range(target, target + count)))
+        self.statusBar().showMessage(f"{_page_count_text(count)} eingefügt", 4000)
+        return True
+
+    # ----- search ----------------------------------------------------------------
+
+    def open_search(self) -> None:
+        if self._document is None:
+            return
+        if self._search_bar.isHidden():
+            self._search_bar.show()
+            self._start_search()
+        self._search_bar.focus()
+
+    def close_search(self) -> None:
+        self._search_bar.hide()
+        self._search_request_id += 1  # ignores results still in flight
+        self._matches = []
+        self._current_match = None
+        self._show_matches()
+        self._page_view.canvas.setFocus()
+
+    def _on_query_changed(self) -> None:
+        self._current_match = None  # start again at the current page
+        self._start_search()
+
+    def _start_search(self) -> None:
+        """Search in the background, e.g. for a new query or again after an edit."""
+        if self._document is None or self._search_bar.isHidden():
+            return
+        self._search_request_id += 1
+        self._matches = []
+        self._show_matches()
+        query = self._search_bar.query
+        self._search_bar.set_result(None, 0, searching=bool(query))
+        if query:
+            self._request_search.emit(
+                self._document, self._search_request_id, query, self._search_bar.match_case
+            )
+
+    def _on_search_finished(self, request_id: int, matches: list[TextMatch]) -> None:
+        if request_id != self._search_request_id:
+            return
+        self._matches = matches
+        preferred, self._preferred_match = self._preferred_match, None
+        if not matches:
+            self._current_match = None
+        elif preferred is not None:
+            self._activate_match(preferred % len(matches))
+        elif self._current_match is None:
+            following = (i for i, m in enumerate(matches) if m.page >= self._current_page)
+            self._activate_match(next(following, 0))
+        else:  # after another edit: do not jump away from it
+            self._current_match = min(self._current_match, len(matches) - 1)
+        self._search_bar.set_result(self._current_match, len(matches))
+        self._show_matches()
+
+    def step_match(self, step: int) -> None:
+        if self._matches and self._current_match is not None:
+            self._activate_match((self._current_match + step) % len(self._matches))
+        elif self._search_bar.isHidden():
+            self.open_search()
+
+    def _activate_match(self, number: int) -> None:
+        self._current_match = number
+        match = self._matches[number]
+        self._search_bar.set_result(number, len(self._matches))
+        if match.page != self._current_page:
+            self._scroll_to_match = True  # as soon as the page is rendered
+            self.go_to_page(match.page)
+        else:
+            self._page_view.show_box(match.box)
+        self._show_matches()
+
+    def _active_match(self) -> TextMatch | None:
+        if self._current_match is None or self._current_match >= len(self._matches):
+            return None
+        return self._matches[self._current_match]
+
+    def _show_matches(self) -> None:
+        """Highlight the matches on the current page."""
+        active = self._active_match()
+        self._page_view.canvas.set_matches(
+            [match.box for match in self._matches if match.page == self._current_page],
+            active.box if active is not None and active.page == self._current_page else None,
+        )
+
+    def replace_match(self) -> None:
+        """Replace the active match and go on to the next one."""
+        match = self._active_match()
+        if self._document is None or match is None:
+            return
+        new_text = self._search_bar.replacement
+        try:
+            result = self._document.replace_text(match.page, match.target, new_text)
+        except TextEditError as exc:
+            self.step_match(1)
+            self.statusBar().showMessage(str(exc), 6000)
+            return
+        message = _font_message("Ersetzt", result.font) if new_text.strip() else "Gelöscht."
+        if result.overlaps:
+            message += OVERLAP_WARNING
+        self.statusBar().showMessage(message, 8000)
+        # Do not offer the new text itself if it contains the search text.
+        query = self._search_bar.query
+        if not self._search_bar.match_case:
+            query, new_text = query.lower(), new_text.lower()
+        self._preferred_match = self._current_match + new_text.count(query)
+        self._refresh_after_edit([match.page])
+
+    def replace_all(self) -> None:
+        if self._document is None or not self._matches:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = self._document.replace_all(
+                self._search_bar.query, self._search_bar.replacement, self._search_bar.match_case
+            )
+        finally:
+            QApplication.restoreOverrideCursor()
+        message = f"{result.replaced} Treffer ersetzt."
+        if result.skipped:
+            message += f" {result.skipped} schräge oder senkrechte Treffer übersprungen."
+        if result.fallback_fonts:
+            message += f" Teils mit Ersatzschrift „{', '.join(result.fallback_fonts)}“."
+        if result.overlaps:
+            message += f" Achtung: {result.overlaps} davon stoßen an Nachbartext oder Seitenrand."
+        if result.replaced:
+            self._refresh_all_pages()
+        self.statusBar().showMessage(message, 15000)
 
     # ----- navigation and zoom ---------------------------------------------------
 
@@ -614,7 +1004,7 @@ class MainWindow(QMainWindow):
             return
         index = max(0, min(index, self._document.page_count - 1))
         if index != self._page_list.currentRow():
-            self._page_list.setCurrentRow(index)  # triggers _on_page_selected
+            self._page_list.select_pages([index], index)  # triggers _on_page_selected
         elif index != self._current_page:
             self._on_page_selected(index)
 
@@ -628,6 +1018,13 @@ class MainWindow(QMainWindow):
         self._zoom = max(ZOOM_LEVELS[0], min(zoom, ZOOM_LEVELS[-1]))
         self._render_current_page()
         self._update_ui_state()
+
+    def zoom_at(self, factor: float, position: QPointF) -> None:
+        """Zoom while the page point below ``position`` (in the viewport) stays in place."""
+        if self._document is None:
+            return
+        self._zoom_anchor = (self._page_view.page_point(position), position)
+        self.set_zoom(self._zoom * factor)
 
     def zoom_in(self) -> None:
         self.set_zoom(next((z for z in ZOOM_LEVELS if z > self._zoom + 1e-6), ZOOM_LEVELS[-1]))
@@ -652,6 +1049,7 @@ class MainWindow(QMainWindow):
         if row != self._current_page:
             self._page_view.canvas.set_selection(None)
         self._current_page = row
+        self._show_matches()
         self._render_current_page()
         self._update_ui_state()
 
@@ -671,6 +1069,14 @@ class MainWindow(QMainWindow):
         selection = self._pending_selection or self._page_view.canvas.selection
         self._pending_selection = None
         self._page_view.show_image(image, self._zoom)
+        if self._zoom_anchor is not None:
+            self._page_view.scroll_to_point(*self._zoom_anchor)
+            self._zoom_anchor = None
+        if self._scroll_to_match:
+            self._scroll_to_match = False
+            match = self._active_match()
+            if match is not None and match.page == self._current_page:
+                self._page_view.show_box(match.box)
         if self._tool == TOOL_MOVE and selection is not None:
             self._show_move_selection(selection)
         if self._last_edit_box is not None:
@@ -678,9 +1084,8 @@ class MainWindow(QMainWindow):
             self._last_edit_box = None
 
     def _on_thumbnail_rendered(self, document_id: int, index: int, image: QImage) -> None:
-        if document_id != self._document_id or index >= self._page_list.count():
-            return
-        self._page_list.item(index).setIcon(_thumbnail_icon(QPixmap.fromImage(image)))
+        if document_id == self._document_id:
+            self._page_list.set_thumbnail(index, QPixmap.fromImage(image))
 
     # ----- window state, theme ---------------------------------------------------
 
@@ -711,6 +1116,9 @@ class MainWindow(QMainWindow):
             self._zoom_out_action,
             self._zoom_reset_action,
             self._zoom_fit_action,
+            self._search_action,
+            self._find_next_action,
+            self._find_previous_action,
         ):
             act.setEnabled(has_doc)
         for act in [*self._tool_actions.values(), self._color_action, self._snap_action]:
@@ -720,6 +1128,7 @@ class MainWindow(QMainWindow):
         page_count = self._document.page_count if has_doc else 0
         self._prev_action.setEnabled(has_doc and self._current_page > 0)
         self._next_action.setEnabled(has_doc and self._current_page < page_count - 1)
+        self._update_page_actions()
         self._page_label.setText(
             f"Seite {self._current_page + 1} / {page_count}" if has_doc else ""
         )
@@ -729,6 +1138,15 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(f"{self._document.path.name}{marker} – {APP_TITLE}")
         else:
             self.setWindowTitle(APP_TITLE)
+
+    def _update_page_actions(self) -> None:
+        pages = self.selected_pages()
+        count = self._document.page_count if self._document is not None else 0
+        for act in self._page_actions:
+            act.setEnabled(count > 0)
+        self._delete_pages_action.setEnabled(0 < len(pages) < count)
+        self._page_up_action.setEnabled(bool(pages) and pages[0] > 0)
+        self._page_down_action.setEnabled(bool(pages) and pages[-1] < count - 1)
 
     def _restore_geometry(self) -> None:
         state = self._settings.value("window_state")
@@ -768,12 +1186,23 @@ def _tooltip(action: QAction) -> str:
     return f"{text}\n{action.statusTip()}" if action.statusTip() else text
 
 
-def _thumbnail_icon(pixmap: QPixmap) -> QIcon:
-    """Icon that is not tinted when its item is selected."""
-    icon = QIcon()
-    icon.addPixmap(pixmap, QIcon.Mode.Normal)
-    icon.addPixmap(pixmap, QIcon.Mode.Selected)
-    return icon
+def _rgb(value: QColor) -> tuple[float, float, float]:
+    return value.redF(), value.greenF(), value.blueF()
+
+
+def _page_count_text(count: int) -> str:
+    return "1 Seite" if count == 1 else f"{count} Seiten"
+
+
+def _font_message(done: str, font: FontChoice) -> str:
+    """Tell which font was used for new text."""
+    if font.source == "original":
+        return f"{done} (Originalschrift)."
+    if font.source == "system":
+        return f"{done} mit der Schrift „{font.display_name}“ von deinem System."
+    if font.source == "builtin":
+        return f"{done} mit der Schrift „{font.display_name}“."
+    return f"{done} mit Ersatzschrift „{font.display_name}“."
 
 
 def resource_path(relative: str | Path) -> Path:

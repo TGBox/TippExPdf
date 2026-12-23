@@ -37,6 +37,25 @@ _SHAPES = {
     ),
     "previous": '<path d="M5 4h14"/><path d="M12 21V9M6 14l6-6 6 6"/>',
     "next": '<path d="M5 20h14"/><path d="M12 3v12M6 10l6 6 6-6"/>',
+    "insert": '<path d="M3 7V4h12v3M9 4v16M6 20h6"/><path d="M18 13v8M14 17h8"/>',
+    "rotate_left": (
+        '<path d="M4 4v5h5"/><path d="M4.5 9A8.5 8.5 0 1 1 4 14"/>'
+        '<rect x="10" y="10" width="5" height="7"/>'
+    ),
+    "rotate_right": (
+        '<path d="M20 4v5h-5"/><path d="M19.5 9A8.5 8.5 0 1 0 20 14"/>'
+        '<rect x="9" y="10" width="5" height="7"/>'
+    ),
+    "delete_pages": '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/>',
+    "page_up": '<path d="M12 15V3M7 8l5-5 5 5"/><rect x="5" y="17" width="14" height="4"/>',
+    "page_down": '<path d="M12 9v12M7 16l5 5 5-5"/><rect x="5" y="3" width="14" height="4"/>',
+    "insert_pdf": ('<path d="M13 3H5v18h14V9z"/><path d="M13 3v6h6"/><path d="M12 12v6M9 15h6"/>'),
+    "search": (
+        '<path d="M3 5h9M3 10h5M3 15h5M3 20h9"/><circle cx="15" cy="12" r="4.5"/>'
+        '<path d="M18.5 15.5L22 19"/>'
+    ),
+    "find_previous": '<path d="M5 15l7-7 7 7"/>',
+    "find_next": '<path d="M5 9l7 7 7-7"/>',
     "zoom_in": '<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M10 7v6M7 10h6"/>',
     "zoom_out": '<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6"/>',
     "zoom_reset": '<path d="M4 8l3-2v12M16 8l3-2v12"/><path d="M12 9.5v.1M12 15v.1"/>',

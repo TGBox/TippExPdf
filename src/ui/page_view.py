@@ -1,7 +1,16 @@
 """Scrollable page preview with mouse selection of rectangular areas."""
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QLabel, QScrollArea, QStackedWidget, QWidget
 
 from src.core import AlignmentContext, Box, Guide
@@ -10,6 +19,8 @@ KEY_STEP = 1  # points per arrow key press
 SNAP_DISTANCE = 5  # pixels
 GUIDE_COLOR = "#db2777"  # pages are rendered light in both themes, so one color fits both
 MAX_LABEL_LENGTH = 40  # characters
+MATCH_COLOR = QColor(250, 204, 21, 90)
+CURRENT_MATCH_COLOR = QColor(249, 115, 22, 120)
 
 
 class PageCanvas(QWidget):
@@ -30,6 +41,8 @@ class PageCanvas(QWidget):
         self._alignment: AlignmentContext | None = None
         self._move_start: QPoint | None = None
         self._move_offset = QPointF()  # in PDF points
+        self._matches: list[Box] = []
+        self._current_match: Box | None = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -41,11 +54,21 @@ class PageCanvas(QWidget):
         self.setFixedSize(size)
         self.update()
 
+    @property
+    def zoom(self) -> float:
+        return self._zoom
+
     def set_selecting_enabled(self, enabled: bool) -> None:
         self._selecting_enabled = enabled
         self.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
         self._drag_start = None
         self.set_selection(None)
+
+    def set_matches(self, matches: list[Box], current: Box | None = None) -> None:
+        """Highlight search results on this page."""
+        self._matches = matches
+        self._current_match = current
+        self.update()
 
     @property
     def selection(self) -> Box | None:
@@ -101,6 +124,11 @@ class PageCanvas(QWidget):
         painter = QPainter(self)
         if not self._image.isNull():
             painter.drawImage(QPointF(0, 0), self._image)
+        for box in self._matches:
+            is_current = box == self._current_match
+            painter.fillRect(
+                self._to_widget_rect(box), CURRENT_MATCH_COLOR if is_current else MATCH_COLOR
+            )
         pen = QPen(QColor("#2563eb"), 1, Qt.PenStyle.DashLine)
         painter.setPen(pen)
         if self._highlight is not None:
@@ -248,6 +276,8 @@ class PageCanvas(QWidget):
 class PageView(QScrollArea):
     """Scroll area that shows either a placeholder text or the page canvas."""
 
+    zoom_requested = Signal(float, QPointF)  # factor, mouse position in the viewport
+
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("pageView")
@@ -285,6 +315,36 @@ class PageView(QScrollArea):
         self._stack.setCurrentWidget(self._canvas_holder)
         self._center_canvas()
 
+    def page_point(self, position: QPointF) -> QPointF:
+        """Convert a viewport position into PDF points."""
+        return self.canvas.mapFrom(self.viewport(), position) / self.canvas.zoom
+
+    def scroll_to_point(self, page_point: QPointF, position: QPointF) -> None:
+        """Scroll so that a point of the page appears at a viewport position."""
+        target = QPointF(self.canvas.pos()) + page_point * self.canvas.zoom - position
+        self.horizontalScrollBar().setValue(round(target.x()))
+        self.verticalScrollBar().setValue(round(target.y()))
+
+    def show_box(self, box: Box) -> None:
+        """Scroll an area of the page into view if necessary."""
+        zoom, offset = self.canvas.zoom, self.canvas.pos()
+        self.ensureVisible(
+            round((box.x0 + box.x1) / 2 * zoom) + offset.x(),
+            round((box.y0 + box.y1) / 2 * zoom) + offset.y(),
+            min(self.viewport().width() // 3, round((box.x1 - box.x0) / 2 * zoom) + 40),
+            self.viewport().height() // 4,
+        )
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            super().wheelEvent(event)
+            return
+        event.accept()
+        steps = event.angleDelta().y() / 120
+        if self._has_image and steps:
+            position = self.viewport().mapFromGlobal(event.globalPosition())
+            self.zoom_requested.emit(1.2**steps, position)
+
     def has_image(self) -> bool:
         return self._has_image
 
@@ -300,4 +360,5 @@ class PageView(QScrollArea):
         height = max(viewport.height(), size.height() + 2 * margin)
         self._canvas_holder.setMinimumSize(width, height)
         self._stack.setMinimumSize(width, height)
+        self._stack.resize(width, height)  # updates the scroll bars right away
         self.canvas.move((width - size.width()) // 2, (height - size.height()) // 2)

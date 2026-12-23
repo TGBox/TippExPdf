@@ -67,15 +67,71 @@ def test_replace_reuses_subset_font_exactly(tmp_path: Path, no_system_fonts) -> 
     document.close()
 
 
-def test_replace_in_table_moves_currency_sign(tmp_path: Path, no_system_fonts) -> None:
+def positions(document: PdfDocument) -> dict[str, list[tuple[float, float]]]:
+    """Left and right edges of every word, by text."""
+    result: dict[str, list[tuple[float, float]]] = {}
+    for box, text in document.words(0):
+        result.setdefault(text, []).append((box.x0, box.x1))
+    return result
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("95,00", "2.395,00"), ("380,00", "1.380,00"), ("1.050,00", "50,00"), ("250,00", "9,00")],
+)
+def test_amounts_in_tables_stay_right_aligned(
+    tmp_path: Path, no_system_fonts, old: str, new: str
+) -> None:
     document = open_copy("rechnung.pdf", tmp_path, no_system_fonts)
-    euro_before = find(document, "380,00").x1
-    result = document.replace_text(0, find(document, "380,00"), "1.380,00")
+    before = positions(document)
+    right_edge = before[old][0][1]
+    result = document.replace_text(0, find(document, old), new)
     assert result.font.source == "original"
-    assert result.moved_rest_of_line
-    words = page_words(document)
-    assert words[words.index("1.380,00") + 1] == "€"
-    assert find(document, "1.380,00").x1 > euro_before
+    assert result.right_aligned and not result.overlaps
+    after = positions(document)
+    assert after[new][0][1] == pytest.approx(right_edge, abs=0.3)
+    # Currency signs and the other columns do not move at all.
+    before[old].pop(0)
+    after[new].pop(0)
+    for word, edges in before.items():
+        for edge, other in zip(sorted(edges), sorted(after.get(word, [])), strict=True):
+            assert edge == pytest.approx(other, abs=0.05), word
+    document.close()
+
+
+def test_currency_after_right_aligned_amount_grows_left(tmp_path: Path, no_system_fonts) -> None:
+    document = open_copy("rechnung.pdf", tmp_path, no_system_fonts)
+    amount = find(document, "1.050,00")
+    euro = max(box.x1 for box, text in document.words(0) if text == "€")
+    sign = next(b for b, t in document.words(0) if t == "€" and abs(b.y0 - amount.y0) < 1)
+    result = document.replace_text(0, sign, "€ €")
+    assert result.right_aligned and result.moved_rest_of_line
+    moved = find(document, "1.050,00")
+    assert moved.x0 < amount.x0 - 3
+    ends = [b.x1 for b, t in document.words(0) if t == "€" and abs(b.y0 - amount.y0) < 1]
+    assert max(ends) == pytest.approx(euro, abs=0.3)
+    document.close()
+
+
+def test_running_text_still_grows_to_the_right(tmp_path: Path, no_system_fonts) -> None:
+    document = open_copy("rechnung.pdf", tmp_path, no_system_fonts)
+    start = find(document, "innerhalb").x0
+    result = document.replace_text(0, find(document, "14"), "300")
+    assert result.moved_rest_of_line and not result.right_aligned
+    assert find(document, "innerhalb").x0 == pytest.approx(start, abs=0.05)
+    document.close()
+
+
+def test_replace_all_in_office_pdf(tmp_path: Path, no_system_fonts) -> None:
+    document = open_copy("rechnung.pdf", tmp_path, no_system_fonts)
+    count = len(document.search_page(0, "rechnung"))
+    result = document.replace_all("rechnung", "Rechnung")
+    assert result.replaced == count >= 3 and result.skipped == 0
+    assert document.search_page(0, "Rechnungsdatum", match_case=True)
+    out = tmp_path / "out.pdf"
+    document.save_as(out)
+    # Moving the rest of a line must not store the fonts again and again.
+    assert out.stat().st_size < 2 * (DATA / "rechnung.pdf").stat().st_size
     document.close()
 
 

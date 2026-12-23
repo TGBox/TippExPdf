@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import pymupdf
 
+from src.core.text_stamp import add_resource, append_content
+
 _HEX = r"<([0-9A-Fa-f]+)>"
 _BFCHAR_BLOCK = re.compile(r"beginbfchar(.*?)endbfchar", re.DOTALL)
 _BFRANGE_BLOCK = re.compile(r"beginbfrange(.*?)endbfrange", re.DOTALL)
@@ -151,24 +153,6 @@ def load_encoder(doc: pymupdf.Document, xref: int) -> EmbeddedFontEncoder | None
     return EmbeddedFontEncoder(xref, code_bytes, codes, widths, default_width)
 
 
-def add_font_resource(doc: pymupdf.Document, page: pymupdf.Page, xref: int) -> str | None:
-    """Make font ``xref`` available on the page under a new name and return that name."""
-    name = f"TxR{xref}"
-    kind, value = doc.xref_get_key(page.xref, "Resources")
-    if kind == "xref":
-        target, path = int(value.split()[0]), "Font"
-    elif kind == "dict":
-        target, path = page.xref, "Resources/Font"
-    else:
-        return None  # inherited resources: not supported
-    font_kind, font_value = doc.xref_get_key(target, path)
-    if font_kind == "xref":  # the font dictionary itself is an indirect object
-        doc.xref_set_key(int(font_value.split()[0]), name, f"{xref} 0 R")
-    else:
-        doc.xref_set_key(target, f"{path}/{name}", f"{xref} 0 R")
-    return name
-
-
 def append_text(
     doc: pymupdf.Document,
     page: pymupdf.Page,
@@ -177,21 +161,14 @@ def append_text(
     origin: tuple[float, float],
     size: float,
     color: tuple[float, float, float],
-) -> bool:
+) -> None:
     """Write ``text`` with the embedded font at ``origin`` (unrotated page coordinates)."""
-    resource = add_font_resource(doc, page, encoder.xref)
-    if resource is None:
-        return False
-    page.wrap_contents()  # isolate the existing content's graphics state
+    resource = add_resource(doc, page, "Font", f"TxR{encoder.xref}", encoder.xref)
     point = pymupdf.Point(origin) * ~page.transformation_matrix
     r, g, b = color
-    stream = (
+    append_content(
+        doc,
+        page,
         f"q BT /{resource} {size:g} Tf {r:g} {g:g} {b:g} rg "
-        f"1 0 0 1 {point.x:g} {point.y:g} Tm <{encoder.encode(text).hex()}> Tj ET Q"
-    ).encode()
-    stream_xref = doc.get_new_xref()
-    doc.update_object(stream_xref, "<<>>")
-    doc.update_stream(stream_xref, stream)
-    contents = " ".join(f"{x} 0 R" for x in page.get_contents())
-    doc.xref_set_key(page.xref, "Contents", f"[{contents} {stream_xref} 0 R]")
-    return True
+        f"1 0 0 1 {point.x:g} {point.y:g} Tm <{encoder.encode(text).hex()}> Tj ET Q".encode(),
+    )
