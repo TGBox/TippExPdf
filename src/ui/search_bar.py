@@ -1,9 +1,10 @@
-"""Bar for searching and replacing text."""
+"""Bar for searching, replacing and redacting text."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -21,6 +22,9 @@ class SearchBar(QWidget):
     step_requested = Signal(int)  # +1: next match, -1: previous match
     replace_requested = Signal()
     replace_all_requested = Signal()
+    redact_requested = Signal()
+    redact_all_requested = Signal()
+    symbols_toggled = Signal(bool)  # random symbols instead of black bars
     closed = Signal()
 
     def __init__(self) -> None:
@@ -40,6 +44,13 @@ class SearchBar(QWidget):
         self.close_button.setToolTip("Suche schließen (Esc)")
         self.replace_button = QPushButton("Ersetzen")
         self.replace_all_button = QPushButton("Alle ersetzen")
+        self.redact_style_box = QComboBox()
+        self.redact_style_box.addItems(["Schwarzer Balken", "Zufällige Symbole"])
+        self.redact_style_box.setToolTip("Was beim Schwärzen an die Stelle des Textes tritt")
+        self.redact_button = QPushButton("Schwärzen")
+        self.redact_all_button = QPushButton("Alle schwärzen")
+        for button in (self.redact_button, self.redact_all_button):
+            button.setToolTip("Der Inhalt wird beim Speichern endgültig entfernt.")
 
         search_row = QHBoxLayout()
         for widget in (
@@ -55,12 +66,21 @@ class SearchBar(QWidget):
         replace_row.addWidget(self.replace_button)
         replace_row.addWidget(self.replace_all_button)
         replace_row.addStretch()
+        style_row = QHBoxLayout()
+        style_row.addWidget(QLabel("Schwärzen mit:"))
+        style_row.addWidget(self.redact_style_box, 1)
+        redact_row = QHBoxLayout()
+        redact_row.addWidget(self.redact_button)
+        redact_row.addWidget(self.redact_all_button)
+        redact_row.addStretch()
         layout = QGridLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.addWidget(self.query_edit, 0, 0)
         layout.addLayout(search_row, 0, 1)
         layout.addWidget(self.replace_edit, 1, 0)
         layout.addLayout(replace_row, 1, 1)
+        layout.addLayout(style_row, 2, 0)
+        layout.addLayout(redact_row, 2, 1)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 2)
 
@@ -72,6 +92,11 @@ class SearchBar(QWidget):
         self.next_button.clicked.connect(lambda: self.step_requested.emit(1))
         self.replace_button.clicked.connect(self.replace_requested)
         self.replace_all_button.clicked.connect(self.replace_all_requested)
+        self.redact_button.clicked.connect(self.redact_requested)
+        self.redact_all_button.clicked.connect(self.redact_all_requested)
+        self.redact_style_box.currentIndexChanged.connect(
+            lambda index: self.symbols_toggled.emit(index == 1)
+        )
         self.close_button.clicked.connect(self.closed)
         self.query_edit.installEventFilter(self)
         self.replace_edit.installEventFilter(self)
@@ -88,6 +113,9 @@ class SearchBar(QWidget):
     @property
     def match_case(self) -> bool:
         return self.case_box.isChecked()
+
+    def set_symbols(self, on: bool) -> None:
+        self.redact_style_box.setCurrentIndex(1 if on else 0)
 
     def focus(self) -> None:
         self.query_edit.setFocus()
@@ -107,6 +135,8 @@ class SearchBar(QWidget):
             self.next_button,
             self.replace_button,
             self.replace_all_button,
+            self.redact_button,
+            self.redact_all_button,
         ):
             button.setEnabled(count > 0 and not searching)
 

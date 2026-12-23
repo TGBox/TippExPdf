@@ -28,6 +28,10 @@ _SHAPES = {
         '<path d="M13 3H5v18h14V9z"/><path d="M13 3v6h6"/>'
         '<rect x="8" y="12" width="8" height="4" fill="currentColor"/>'
     ),
+    "symbols": (
+        '<path d="M13 3H5v18h14V9z"/><path d="M13 3v6h6"/>'
+        '<path d="M10.5 11l-1 7M14.5 11l-1 7M8 13.2h8M7.6 16h8"/>'
+    ),
     "remove": '<path d="M3 7V4h12v3M9 4v16M6 20h6"/><path d="M15 13l6 6M21 13l-6 6"/>',
     "edit": (
         '<path d="M3 7V4h12v3M9 4v16M6 20h3"/><path d="M13 21l.8-3.2L20 11.6l2.4 2.4-6.2 6.2z"/>'

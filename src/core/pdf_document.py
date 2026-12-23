@@ -1,5 +1,6 @@
 """Thin wrapper around PyMuPDF that hides the library from the rest of the app."""
 
+import math
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -22,13 +23,26 @@ from src.core.fonts import (
 )
 from src.core.geometry import Box
 from src.core.links import restore_links, saved_links
-from src.core.redaction import add_mark, blacken_marks, has_marks, redacted_copy
+from src.core.redaction import (
+    add_marks,
+    blacken_marks,
+    has_marks,
+    page_marks,
+    redacted_copy,
+    set_has_symbols,
+)
+from src.core.symbols import Gap, fill_gap
+from src.core.text_layer import chars_in, cover_differences, cover_glyphs, has_ink
 from src.core.text_runs import CELL_GAP, TextRun, bounding_rect, find_in_run, text_runs
 from src.core.text_stamp import capture_text, draw_stamp, drop_empty_forms
 
 MAX_UNDO_STEPS = 30
 MAX_UNDO_BYTES = 512 * 1024 * 1024  # snapshots are full copies of the file
 MIN_UNDO_STEPS = 3  # always possible, even for huge files
+
+_PAINTED = 16 | 32  # character flags of filled and stroked text
+_OUTLINE_ZOOM = 300 / 72  # resolution for finding the outlines of characters
+_INK_ZOOM = 2.0  # resolution for finding out what is left below removed text
 
 # Keep images and vector graphics untouched when removing text.
 _REDACT_OPTIONS = {
@@ -105,6 +119,12 @@ class ReplaceAllResult:
     overlaps: int
 
 
+@dataclass(frozen=True)
+class RedactionResult:
+    count: int  # redacted areas
+    bars: int  # areas with a black bar, even if symbols were requested
+
+
 def _int_to_color(value: int) -> Color:
     return ((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255
 
@@ -143,6 +163,16 @@ class _PageChar:
     @property
     def core(self) -> pymupdf.Rect:
         return _char_core(self.rect, self.direction)
+
+    @property
+    def painted(self) -> bool:
+        """False for invisible text, e.g. of a scan."""
+        return bool(self.span["char_flags"] & _PAINTED) and self.span["alpha"] > 0
+
+    def position(self, point: pymupdf.Point) -> tuple[float, float]:
+        """Coordinates of a point along and across the writing direction."""
+        x, y = self.direction
+        return point.x * x + point.y * y, point.y * x - point.x * y
 
 
 def _page_chars(page: pymupdf.Page) -> list[_PageChar]:
@@ -225,6 +255,56 @@ def _remove_chars(doc: pymupdf.Document, page: pymupdf.Page, chars: list[_PageCh
         page.add_redact_annot(core, fill=False)
     page.apply_redactions(**_REDACT_OPTIONS)
     drop_empty_forms(doc, page)
+
+
+def _gaps(chars: list[_PageChar]) -> list[Gap]:
+    """Where the given characters are, as one gap per line or table cell.
+
+    Words are not told apart, because their lengths would say more than a black bar does.
+    """
+    lines: list[list[_PageChar]] = []
+    for char in chars:
+        _along, across = char.position(pymupdf.Point(char.origin))
+        for line in lines:
+            first = line[0]
+            if math.dist(first.direction, char.direction) < 1e-3 and (
+                abs(first.position(pymupdf.Point(first.origin))[1] - across) <= 0.5
+            ):
+                line.append(char)
+                break
+        else:
+            lines.append([char])
+
+    result = []
+    for line in lines:
+        line.sort(key=lambda c: c.position(pymupdf.Point(c.origin))[0])
+        start: _PageChar | None = None
+        begin = end = 0.0
+        for char in [*line, None]:
+            if char is not None:
+                left = char.position(pymupdf.Point(char.origin))[0]
+                corners = (char.rect.tl, char.rect.tr, char.rect.bl, char.rect.br)
+                right = max(char.position(corner)[0] for corner in corners)
+            if start is not None and (char is None or left - end > CELL_GAP * start.size):
+                if end > begin:
+                    result.append(
+                        Gap(
+                            start.origin,
+                            start.direction,
+                            end - begin,
+                            start.size,
+                            _int_to_color(start.span["color"]),
+                            base14_font(start.span["font"], start.span["flags"]),
+                        )
+                    )
+                start = None
+            if char is None or (start is None and char.text.isspace()):
+                continue
+            if start is None:
+                start, begin, end = char, left, right
+            elif not char.text.isspace():
+                end = max(end, right)
+    return result
 
 
 @contextmanager
@@ -388,15 +468,120 @@ class PdfDocument:
             page = self._doc[index]
             page.draw_rect(self._to_page_rect(page, box), color=None, fill=color, overlay=True)
 
-    def mark_for_redaction(self, index: int, box: Box) -> None:
+    def mark_for_redaction(self, index: int, box: Box, symbols: bool = False) -> RedactionResult:
         """Blacken an area. Its content is destroyed for good when the document is saved.
 
         Until then it can be undone, and further words of the page can still be selected.
+        With ``symbols``, text is replaced by random symbols instead. Areas that contain
+        anything else, e.g. a picture, are blackened nevertheless.
         """
         with self._lock:
             self._push_undo_snapshot()
-            page = self._doc[index]
-            add_mark(self._doc, page, self._to_page_rect(page, box))
+            return self._redact(index, [(box, box)], symbols)
+
+    def redact_match(self, match: TextMatch, symbols: bool = False) -> RedactionResult:
+        """Same as :meth:`mark_for_redaction` for a search result."""
+        with self._lock:
+            self._push_undo_snapshot()
+            return self._redact(match.page, [(match.target, match.box)], symbols)
+
+    def redact_all(
+        self, query: str, match_case: bool = False, symbols: bool = False
+    ) -> RedactionResult:
+        """Redact every occurrence in the document, as a single undo step."""
+        count = bars = 0
+        with self._lock:
+            for index in range(self._doc.page_count):
+                matches = self.search_page(index, query, match_case)
+                if not matches:
+                    continue
+                if not count:
+                    self._push_undo_snapshot()
+                areas = [(match.target, match.box) for match in matches]
+                result = self._redact(index, areas, symbols)
+                count += result.count
+                bars += result.bars
+        return RedactionResult(count, bars)
+
+    def _redact(self, index: int, boxes: list[tuple[Box, Box]], symbols: bool) -> RedactionResult:
+        """Redact areas: first the part that decides which characters are meant, then all of it."""
+        page = self._doc[index]
+        areas = [
+            (self._to_page_rect(page, target), self._to_page_rect(page, box))
+            for target, box in boxes
+        ]
+        with _unrotated(page):
+            bars = self._replace_by_symbols(page, areas) if symbols else areas
+            if bars:
+                add_marks(self._doc, page, self._cover_completely(page, bars))
+        return RedactionResult(len(areas), len(bars))
+
+    def _cover_completely(
+        self, page: pymupdf.Page, areas: list[tuple[pymupdf.Rect, pymupdf.Rect]]
+    ) -> list[pymupdf.Rect]:
+        """Extend areas of an unrotated page, so that no part of their characters sticks out."""
+        page_chars = _page_chars(page)
+        found = chars_in([(char, char.rect) for char in page_chars], areas)
+        result = cover_glyphs(page, areas)
+        matrix = pymupdf.Matrix(_OUTLINE_ZOOM, _OUTLINE_ZOOM)
+        before = page.get_pixmap(matrix=matrix, colorspace=pymupdf.csGRAY, alpha=False)
+        with pymupdf.open("pdf", self._doc.tobytes()) as copy:
+            blank = copy[page.number]
+            _remove_chars(copy, blank, [char for chars in found for char in chars])
+            after = blank.get_pixmap(matrix=matrix, colorspace=pymupdf.csGRAY, alpha=False)
+        for number, chars in enumerate(found):
+            if chars:
+                size = max(char.size for char in chars)
+                vertical = abs(chars[0].direction[0]) < abs(chars[0].direction[1])
+                result[number] = cover_differences(
+                    result[number], size, vertical, before, after, _OUTLINE_ZOOM
+                )
+        return result
+
+    def _replace_by_symbols(
+        self, page: pymupdf.Page, areas: list[tuple[pymupdf.Rect, pymupdf.Rect]]
+    ) -> list[tuple[pymupdf.Rect, pymupdf.Rect]]:
+        """Replace the text in areas of an unrotated page.
+
+        Returns the areas that have to be blackened instead, because they do not only consist
+        of visible text.
+        """
+        page_chars = _page_chars(page)
+        found = chars_in([(char, char.rect) for char in page_chars], areas)
+        bars, texts = [], []
+        for area, chars in zip(areas, found, strict=True):
+            if any(not c.text.isspace() for c in chars) and all(c.painted for c in chars):
+                texts.append((area, chars))
+            else:
+                bars.append(area)
+        if not texts:
+            return bars
+        with pymupdf.open("pdf", self._doc.tobytes()) as copy:
+            # Only a look at what is left without the text, the page itself is changed below.
+            blank = copy[page.number]
+            _remove_chars(copy, blank, [char for _, chars in texts for char in chars])
+            picture = blank.get_pixmap(matrix=pymupdf.Matrix(_INK_ZOOM, _INK_ZOOM), alpha=False)
+        replaced = []
+        for area, chars in texts:
+            target = area[0]
+            # Lines above and below and characters next to the area may reach into it.
+            x = 0.1 * min(char.size for char in chars)
+            y = 0.25 * min(char.rect.height for char in chars)
+            if abs(chars[0].direction[0]) < abs(chars[0].direction[1]):
+                x, y = 0.25 * min(char.rect.width for char in chars), x
+            x, y = min(x, target.width / 4), min(y, target.height / 4)
+            inner = pymupdf.IRect((target + (x, y, -x, -y)) * _INK_ZOOM)
+            if has_ink(picture, inner):
+                bars.append(area)
+            else:
+                replaced.append(chars)
+        if replaced:
+            _remove_chars(self._doc, page, [char for chars in replaced for char in chars])
+            for chars in replaced:
+                for gap in _gaps(chars):
+                    fill_gap(page, gap)
+            set_has_symbols(self._doc, page)
+        return bars
 
     @property
     def has_pending_redactions(self) -> bool:
@@ -584,18 +769,29 @@ class PdfDocument:
     # ----- search ----------------------------------------------------------------
 
     def search_page(self, index: int, query: str, match_case: bool = False) -> list[TextMatch]:
-        """Occurrences of ``query`` on a page. Text that wraps to the next line is not found."""
+        """Occurrences of ``query`` on a page. Text that wraps to the next line is not found.
+
+        Blackened text is left out, although it is part of the document until it is saved.
+        """
         with self._lock:
             if self._doc.is_closed or index >= self._doc.page_count:
                 return []
             page = self._doc[index]
             matrix = page.rotation_matrix
+            marks = [tuple(mark) for mark in page_marks(self._doc, page)]
             result = []
             for run in text_runs(page):
                 for chars in find_in_run(run, query, match_case):
                     if not any(chars):
                         continue
                     rect = bounding_rect(chars)
+                    centers = [_center(char.rect) for char in chars if char] if marks else []
+                    if any(
+                        x0 <= center.x < x1 and y0 <= center.y < y1
+                        for center in centers
+                        for x0, y0, x1, y1 in marks
+                    ):
+                        continue
                     size = next(char.size for char in chars if char is not None)
                     inset_x = min(rect.width * 0.2, size * 0.1)
                     inset_y = rect.height * 0.3

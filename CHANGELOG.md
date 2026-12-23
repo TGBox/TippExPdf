@@ -1,8 +1,17 @@
 # Changelog
 
+## SemVer v0.6.0
+
+- 2026-12-23 (0a1056f): feat: add new option to redact all search results, fix: fix unredacted substrings of actual words not being able to get marked and copied, feat: allow for obfuscating instead of just redacting
+
 ## SemVer v0.5.1
 
-- 2026-12-23 (917c211): feat: add new ci.yml
+- 2026-12-23 (ad082ab): Merge pull request #9 from TGBox/claude/project-thread-zvmbzw
+- 2026-12-23 (809387f): fix: keep only demonstrably visible text on redacted pages
+- 2026-12-23 (d13e8fd): feat: keep remaining text of redacted pages copyable
+- 2026-12-23 (7d32152): feat: add secure redaction of sensitive content
+- 2026-12-23 (429b43e): Merge pull request #8 from TGBox/extension
+- 2026-12-23 (3eb0835): feat: add new ci.yml
 
 ## SemVer v0.5.0
 

@@ -38,6 +38,7 @@ from src.core import (
     PdfDocument,
     PdfOpenError,
     PdfSaveError,
+    RedactionResult,
     TextEditError,
     TextMatch,
     TextStyle,
@@ -139,6 +140,8 @@ class MainWindow(QMainWindow):
         self._search_bar.step_requested.connect(self.step_match)
         self._search_bar.replace_requested.connect(self.replace_match)
         self._search_bar.replace_all_requested.connect(self.replace_all)
+        self._search_bar.redact_requested.connect(self.redact_match)
+        self._search_bar.redact_all_requested.connect(self.redact_all)
         self._search_bar.closed.connect(self.close_search)
 
         # The page list is a dock: it can be moved to the other side, floated or hidden.
@@ -251,6 +254,15 @@ class MainWindow(QMainWindow):
         self._snap_action.setIconText("Ausrichten")
         self._snap_action.setStatusTip("Markierung auf die berührten Wörter anpassen")
 
+        self._symbols_action = action("Mit zufälligen Symbolen schwärzen", lambda: None)
+        self._symbols_action.setCheckable(True)
+        self._symbols_action.setStatusTip(
+            "Text beim Schwärzen durch zufällige Symbole statt durch einen Balken ersetzen"
+        )
+        self._symbols_action.toggled.connect(self._on_symbols_toggled)
+        self._search_bar.symbols_toggled.connect(self._symbols_action.setChecked)
+        self._symbols_action.setChecked(self._settings.value("redact_symbols", "false") == "true")
+
         self._search_action = action(
             "Suchen und ersetzen …", self.open_search, QKeySequence(S.Find)
         )
@@ -314,6 +326,7 @@ class MainWindow(QMainWindow):
             "undo": self._undo_action,
             "redo": self._redo_action,
             "snap": self._snap_action,
+            "symbols": self._symbols_action,
             "search": self._search_action,
             "find_next": self._find_next_action,
             "find_previous": self._find_previous_action,
@@ -353,7 +366,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addActions(list(self._tool_actions.values()))
         edit_menu.addSeparator()
-        edit_menu.addActions([self._color_action, self._snap_action])
+        edit_menu.addActions([self._color_action, self._snap_action, self._symbols_action])
 
         self._pages_menu = self.menuBar().addMenu("&Seiten")
         self._pages_menu.addActions([self._rotate_left_action, self._rotate_right_action])
@@ -570,6 +583,10 @@ class MainWindow(QMainWindow):
         if tool in (TOOL_INSERT, TOOL_REDACT):
             self.statusBar().showMessage(self._tool_actions[tool].statusTip(), 6000)
 
+    def _on_symbols_toggled(self, on: bool) -> None:
+        self._settings.setValue("redact_symbols", "true" if on else "false")
+        self._search_bar.set_symbols(on)
+
     def choose_cover_color(self) -> None:
         color = QColorDialog.getColor(self._cover_color, self, "Farbe zum Überdecken")
         if color.isValid():
@@ -654,12 +671,17 @@ class MainWindow(QMainWindow):
                 "Hier ist kein Text. Ziehe mit der Maus einen Bereich auf.", 4000
             )
             return False
-        self._document.mark_for_redaction(page, box)
-        self.statusBar().showMessage(
-            "Geschwärzt. Der Inhalt wird beim Speichern endgültig entfernt.", 6000
-        )
+        result = self._document.mark_for_redaction(page, box, self._symbols_action.isChecked())
+        self._show_redaction_result("Geschwärzt.", result)
         self._refresh_after_edit([page])
         return True
+
+    def _show_redaction_result(self, done: str, result: RedactionResult) -> None:
+        message = f"{done} Der Inhalt wird beim Speichern endgültig entfernt."
+        if self._symbols_action.isChecked() and result.bars:
+            bars = "Mit Balken" if result.count == 1 else f"{result.bars} davon mit Balken"
+            message += f" {bars}, weil dort nicht nur sichtbarer Text ist (z. B. ein Bild)."
+        self.statusBar().showMessage(message, 10000)
 
     def _edit_text(self, page: int, box: Box) -> bool:
         assert self._document is not None
@@ -1041,6 +1063,32 @@ class MainWindow(QMainWindow):
             self._refresh_all_pages()
         self.statusBar().showMessage(message, 15000)
 
+    def redact_match(self) -> None:
+        """Redact the active match and go on to the next one."""
+        match = self._active_match()
+        if self._document is None or match is None:
+            return
+        result = self._document.redact_match(match, self._symbols_action.isChecked())
+        self._show_redaction_result("Geschwärzt.", result)
+        self._preferred_match = self._current_match  # redacted matches are not found anymore
+        self._refresh_after_edit([match.page])
+
+    def redact_all(self) -> None:
+        if self._document is None or not self._matches:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = self._document.redact_all(
+                self._search_bar.query,
+                self._search_bar.match_case,
+                self._symbols_action.isChecked(),
+            )
+        finally:
+            QApplication.restoreOverrideCursor()
+        if result.count:
+            self._refresh_all_pages()
+        self._show_redaction_result(f"{result.count} Treffer geschwärzt.", result)
+
     # ----- navigation and zoom ---------------------------------------------------
 
     def go_to_page(self, index: int) -> None:
@@ -1165,7 +1213,12 @@ class MainWindow(QMainWindow):
             self._find_previous_action,
         ):
             act.setEnabled(has_doc)
-        for act in [*self._tool_actions.values(), self._color_action, self._snap_action]:
+        for act in [
+            *self._tool_actions.values(),
+            self._color_action,
+            self._snap_action,
+            self._symbols_action,
+        ]:
             act.setEnabled(has_doc)
         self._undo_action.setEnabled(has_doc and self._document.can_undo)
         self._redo_action.setEnabled(has_doc and self._document.can_redo)
