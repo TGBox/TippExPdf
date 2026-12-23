@@ -22,6 +22,7 @@ from src.core.fonts import (
 )
 from src.core.geometry import Box
 from src.core.links import restore_links, saved_links
+from src.core.redaction import add_mark, blacken_marks, has_marks, redacted_copy
 from src.core.text_runs import CELL_GAP, TextRun, bounding_rect, find_in_run, text_runs
 from src.core.text_stamp import capture_text, draw_stamp, drop_empty_forms
 
@@ -259,6 +260,8 @@ class PdfDocument:
         self._state_id = 0
         self._next_state_id = 1
         self._saved_state_id = 0
+        # Pages whose text could not be kept copyable safely by the last redaction.
+        self.pages_with_lost_text: list[int] = []
 
     @staticmethod
     def _open_file(path: Path) -> pymupdf.Document:
@@ -296,7 +299,9 @@ class PdfDocument:
         with self._lock:
             if self._doc.is_closed or index >= self._doc.page_count:
                 return None  # closed or page deleted in the meantime
-            pixmap = self._doc[index].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+            page = self._doc[index]
+            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+            blacken_marks(self._doc, page, pixmap, zoom)
             return RenderedPage(pixmap.width, pixmap.height, pixmap.stride, pixmap.samples)
 
     def words(self, index: int) -> list[tuple[Box, str]]:
@@ -382,6 +387,21 @@ class PdfDocument:
             self._push_undo_snapshot()
             page = self._doc[index]
             page.draw_rect(self._to_page_rect(page, box), color=None, fill=color, overlay=True)
+
+    def mark_for_redaction(self, index: int, box: Box) -> None:
+        """Blacken an area. Its content is destroyed for good when the document is saved.
+
+        Until then it can be undone, and further words of the page can still be selected.
+        """
+        with self._lock:
+            self._push_undo_snapshot()
+            page = self._doc[index]
+            add_mark(self._doc, page, self._to_page_rect(page, box))
+
+    @property
+    def has_pending_redactions(self) -> bool:
+        with self._lock:
+            return has_marks(self._doc)
 
     def remove_text(self, index: int, box: Box) -> None:
         """Really remove all text in an area. Images and drawings stay unchanged."""
@@ -853,7 +873,11 @@ class PdfDocument:
     # ----- saving ----------------------------------------------------------------
 
     def save(self) -> None:
-        """Save changes back into the original file (incremental update when possible)."""
+        """Save changes back into the original file (incremental update when possible).
+
+        Saving carries out all pending redactions, also in the opened document, and clears
+        the undo history, so that the redacted content cannot come back.
+        """
         try:
             with self._lock:
                 self._save_in_place()
@@ -864,22 +888,37 @@ class PdfDocument:
             raise PdfSaveError(str(exc)) from exc
 
     def _save_in_place(self) -> None:
+        if has_marks(self._doc):
+            redacted, self.pages_with_lost_text = redacted_copy(self._doc)
+            self._rewrite_in_place(redacted)
+            self._clear_history()
+            return
         is_file_backed = bool(self._doc.name) and Path(self._doc.name) == self.path
         if is_file_backed and self._doc.can_save_incrementally():
             self._doc.save(self.path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
             return
+        self._rewrite_in_place(self._doc)
+
+    def _rewrite_in_place(self, source: pymupdf.Document) -> None:
         # A full rewrite cannot target an opened file directly, so go via a temp file.
         temp_path = self.path.with_name(self.path.name + ".tmp")
-        self._doc.save(temp_path, garbage=3, deflate=True)
+        source.save(temp_path, garbage=3, deflate=True)
+        if source is not self._doc:
+            source.close()
         self._doc.close()
         temp_path.replace(self.path)
         self._doc = pymupdf.open(self.path)
+
+    def _clear_history(self) -> None:
+        self._undo_stack.clear()
+        self._redo_stack.clear()
 
     def save_as(self, path: Path) -> None:
         """Write the document to a new file and continue working on that file.
 
         Existing image and font streams are copied unchanged; only uncompressed streams
         get compressed losslessly (deflate), so the visual result stays identical.
+        Pending redactions are carried out as in :meth:`save`.
         """
         path = Path(path)
         with self._lock:
@@ -887,9 +926,16 @@ class PdfDocument:
                 self.save()
                 return
             try:
-                self._doc.save(path, garbage=3, deflate=True)
+                redacting = has_marks(self._doc)
+                source, lost_text = redacted_copy(self._doc) if redacting else (self._doc, [])
+                source.save(path, garbage=3, deflate=True)
                 self._doc.close()
+                if redacting:
+                    source.close()
                 self._doc = pymupdf.open(path)
+                if redacting:
+                    self.pages_with_lost_text = lost_text
+                    self._clear_history()
             except Exception as exc:  # PyMuPDF raises several unrelated exception types
                 raise PdfSaveError(str(exc)) from exc
             self.path = path

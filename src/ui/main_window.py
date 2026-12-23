@@ -1,7 +1,7 @@
 """Main editor window: page list on the left, page preview in the center."""
 
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QPoint, QPointF, QSettings, QSize, Qt, QThread, Signal
@@ -57,6 +57,7 @@ PDF_FILTER = "PDF-Dateien (*.pdf)"
 TOOL_SELECT = "select"
 TOOL_COVER = "cover"
 TOOL_REMOVE = "remove"
+TOOL_REDACT = "redact"
 TOOL_EDIT = "edit"
 TOOL_MOVE = "move"
 TOOL_INSERT = "insert"
@@ -224,6 +225,12 @@ class MainWindow(QMainWindow):
                 "Text einfügen",
                 "Ctrl+5",
                 "Auf die Stelle klicken, an der neuer Text auf der Grundlinie beginnen soll.",
+            ),
+            (
+                TOOL_REDACT,
+                "Schwärzen",
+                "Ctrl+6",
+                "Wort oder Bereich markieren. Der Inhalt wird beim Speichern endgültig entfernt.",
             ),
         ):
             act = action(text, lambda _=False, t=tool: self.set_tool(t), QKeySequence(key))
@@ -494,12 +501,32 @@ class MainWindow(QMainWindow):
             return False
         if not self._saved_as_in_session:
             return self.save_as_dialog()
+        return self._write(self._document.save, "Gespeichert")
+
+    def _write(self, write: Callable[[], None], message: str) -> bool:
+        """Save with ``write``. This also carries out pending redactions."""
+        assert self._document is not None
+        redacting = self._document.has_pending_redactions
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self._document.save()
+            write()
         except PdfSaveError as exc:
+            QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, APP_TITLE, f"Speichern fehlgeschlagen:\n{exc}")
             return False
-        self.statusBar().showMessage("Gespeichert", 3000)
+        QApplication.restoreOverrideCursor()
+        if redacting:
+            self._page_view.canvas.set_selection(None)
+            self._refresh_all_pages()
+            message += ". Die geschwärzten Inhalte sind endgültig entfernt."
+            lost = self._document.pages_with_lost_text
+            if lost:
+                numbers = ", ".join(str(index + 1) for index in lost)
+                message += (
+                    f" Auf Seite {numbers} ist Text zur Sicherheit nicht mehr kopierbar"
+                    " (z. B. Texterkennung eines Scans)."
+                )
+        self.statusBar().showMessage(message, 20000 if redacting else 3000)
         self._update_ui_state()
         return True
 
@@ -523,15 +550,11 @@ class MainWindow(QMainWindow):
     def save_as(self, path: Path) -> bool:
         if self._document is None:
             return False
-        try:
-            self._document.save_as(path)
-        except PdfSaveError as exc:
-            QMessageBox.critical(self, APP_TITLE, f"Speichern fehlgeschlagen:\n{exc}")
+        document = self._document
+        if not self._write(lambda: document.save_as(path), f"Gespeichert als {path.name}"):
             return False
         self._saved_as_in_session = True
-        self.statusBar().showMessage(f"Gespeichert als {path.name}", 3000)
         self._settings.setValue("last_dir", str(path.parent))
-        self._update_ui_state()
         return True
 
     # ----- editing ---------------------------------------------------------------
@@ -544,7 +567,7 @@ class MainWindow(QMainWindow):
         self._tool = tool
         self._tool_actions[tool].setChecked(True)
         self._page_view.canvas.set_selecting_enabled(tool != TOOL_SELECT)
-        if tool == TOOL_INSERT:
+        if tool in (TOOL_INSERT, TOOL_REDACT):
             self.statusBar().showMessage(self._tool_actions[tool].statusTip(), 6000)
 
     def choose_cover_color(self) -> None:
@@ -593,6 +616,8 @@ class MainWindow(QMainWindow):
             return self._select_for_move(page, target)
         if self._tool == TOOL_INSERT:
             return self._insert_text(page, target.x0, target.y1)
+        if self._tool == TOOL_REDACT:
+            return self._redact(page, target)
         if self._snap_action.isChecked():
             snapped = self._document.snap_to_text(page, target)
             if snapped is not None:
@@ -614,6 +639,25 @@ class MainWindow(QMainWindow):
             self._document.remove_text(page, target)
             self.statusBar().showMessage("Text gelöscht", 3000)
         self._last_edit_box = target
+        self._refresh_after_edit([page])
+        return True
+
+    def _redact(self, page: int, box: Box) -> bool:
+        assert self._document is not None
+        if self._snap_action.isChecked() or box.is_empty:
+            snapped = self._document.snap_to_text(page, box)
+            if snapped is not None:
+                # Whole words, but never less than what was marked, e.g. a picture next to them.
+                box = box.union(snapped)
+        if box.is_empty:
+            self.statusBar().showMessage(
+                "Hier ist kein Text. Ziehe mit der Maus einen Bereich auf.", 4000
+            )
+            return False
+        self._document.mark_for_redaction(page, box)
+        self.statusBar().showMessage(
+            "Geschwärzt. Der Inhalt wird beim Speichern endgültig entfernt.", 6000
+        )
         self._refresh_after_edit([page])
         return True
 

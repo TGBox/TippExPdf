@@ -45,6 +45,7 @@ _TOOL_COLORS = {
         "edit": ("#2563eb", "#dbeafe"),
         "move": ("#0f766e", "#ccfbf1"),
         "insert": ("#7c3aed", "#ede9fe"),
+        "redact": ("#18181b", "#d4d4d8"),
     },
     Theme.DARK: {
         "select": ("#d4d4d8", "#3f3f46"),
@@ -53,6 +54,7 @@ _TOOL_COLORS = {
         "edit": ("#60a5fa", "#172554"),
         "move": ("#2dd4bf", "#042f2e"),
         "insert": ("#a78bfa", "#2e1065"),
+        "redact": ("#fafafa", "#52525b"),
     },
 }
 

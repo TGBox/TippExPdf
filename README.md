@@ -53,6 +53,24 @@ uv run build
   außerhalb; ein Schild am Rand nennt ihn dann. Fußnotenziffern sind keine Bezugspunkte.
 - **Text einfügen** (`Strg+5`): Auf die Stelle klicken, an der die Grundlinie beginnt, und Text,
   Schrift, Größe und Farbe wählen. Mehrere Zeilen sind möglich.
+- **Schwärzen** (`Strg+6`): Wort anklicken oder Bereich aufziehen, auch über Bilder. Bis zum
+  Speichern lässt sich die Schwärzung rückgängig machen. Beim Speichern werden die Inhalte
+  endgültig entfernt:
+  - Jede Seite mit einer Schwärzung wird durch ein Bild (300 dpi) ersetzt, in dem die Stellen
+    schwarz sind. Links, Kommentare und Formularfelder gibt es auf diesen Seiten nicht mehr.
+  - Der übrige sichtbare Text dieser Seiten wird als unsichtbare Textebene neu geschrieben. Er
+    lässt sich weiter markieren, kopieren und durchsuchen, aber nicht mehr sinnvoll ändern.
+    Teilweise geschwärzte Wörter fehlen darin ganz.
+  - Bei Scans mit Texterkennung wird deren Text auf geschwärzten Seiten weggelassen. Er kann
+    verrutscht oder falsch erkannt sein und so Teile geschwärzter Wörter enthalten. Die
+    Statuszeile nennt die betroffenen Seiten.
+  - Aus dem ganzen Dokument verschwinden Metadaten, Lesezeichen, Sprungmarken, Anhänge,
+    Skripte, Signaturen und Barrierefreiheits-Angaben, weil sie dieselben Daten enthalten
+    können. Formularfelder auf anderen Seiten werden zu normalem Text.
+  - Der Rückgängig-Verlauf wird geleert.
+  - Nicht erfasst werden der Dateiname, die unveränderte Originaldatei und weitere Stellen, an
+    denen dieselbe Angabe steht, z. B. auf anderen Seiten oder in Kommentaren dort. Die Länge
+    eines Balkens kann Rückschlüsse auf kurze Wörter zulassen.
 - Links bleiben erhalten und wandern mit, wenn ihr Text geändert oder verschoben wird.
 - **Suchen und ersetzen** (`Strg+F`, weiter mit `F3`): alle Seiten durchsuchen, Treffer einzeln
   oder alle auf einmal ersetzen. Begriffe, die auf zwei Zeilen umbrochen sind, werden nicht
@@ -97,6 +115,8 @@ TippExPdf/
 │   │   ├── geometry.py
 │   │   ├── links.py       # Links beim Bearbeiten erhalten
 │   │   ├── pdf_document.py
+│   │   ├── redaction.py   # Inhalte sicher schwärzen
+│   │   ├── text_layer.py  # Kopierbarer Text für geschwärzte Seiten
 │   │   ├── text_runs.py   # Text einer Seite lesen und durchsuchen
 │   │   └── text_stamp.py  # Text unverändert versetzen
 │   └── ui/                # Qt-Oberfläche
