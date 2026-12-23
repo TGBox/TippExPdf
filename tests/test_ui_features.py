@@ -258,3 +258,37 @@ def test_wheel_without_ctrl_scrolls(win: MainWindow) -> None:
     wheel(win, QPointF(300, 200), -120, Qt.KeyboardModifier.NoModifier)
     assert win.zoom == 2.0
     assert win._page_view.verticalScrollBar().value() > 0
+
+
+# ----- redacting matches ---------------------------------------------------------
+
+
+def test_redact_matches_from_the_search_bar(win: MainWindow, tmp_path: Path) -> None:
+    search(win, "wort", 8)
+    win._search_bar.redact_button.click()
+    wait_until(lambda: len(win._matches) == 7)
+    assert win._current_match == 0  # the next one
+    assert win.document.has_pending_redactions
+    win._search_bar.redact_style_box.setCurrentIndex(1)
+    assert win._symbols_action.isChecked()
+    win._search_bar.redact_all_button.click()
+    assert "7 Treffer" in win.statusBar().currentMessage()
+    wait_until(lambda: win._search_bar.count_label.text() == "Keine Treffer")
+    assert not win._search_bar.redact_all_button.isEnabled()
+    win.undo()
+    wait_until(lambda: len(win._matches) == 7)
+    win.redo()
+    assert win.save_as(tmp_path / "out.pdf")
+    assert "endgültig" in win.statusBar().currentMessage()
+    with pymupdf.open(tmp_path / "out.pdf") as doc:
+        assert all("wort" not in page.get_text().lower() for page in doc)
+        assert all("und" in page.get_text() for page in doc)
+
+
+def test_redaction_style_is_remembered(win: MainWindow) -> None:
+    win._symbols_action.trigger()
+    assert win._search_bar.redact_style_box.currentIndex() == 1
+    again = MainWindow(win._settings)
+    assert again._symbols_action.isChecked()
+    assert again._search_bar.redact_style_box.currentIndex() == 1
+    again.close()

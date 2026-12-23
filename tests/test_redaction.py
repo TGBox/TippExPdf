@@ -300,7 +300,7 @@ def test_hidden_text_is_not_kept(tmp_path: Path) -> None:
     document.close()
 
 
-def test_partly_covered_word_is_not_copyable(tmp_path: Path) -> None:
+def test_rest_of_a_partly_covered_word_stays_copyable(tmp_path: Path) -> None:
     source, target = tmp_path / "in.pdf", tmp_path / "out.pdf"
     with pymupdf.open() as doc:
         doc.new_page().insert_text((72, 100), f"Name {SECRET} Ende", fontsize=14)
@@ -309,7 +309,8 @@ def test_partly_covered_word_is_not_copyable(tmp_path: Path) -> None:
     box = word_box(document, 0, SECRET)
     document.mark_for_redaction(0, Box(box.x0 + 30, box.y0, box.x0 + 35, box.y1))
     document.save_as(target)
-    assert texts(document, 0) == ["Name", "Ende"]
+    # Characters that are blackened only in part are not copied.
+    assert texts(document, 0) == ["Name", "Geh", "imrat", "Ende"]
     document.close()
 
 

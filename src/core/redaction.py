@@ -6,6 +6,9 @@ rendered, the marked pixels are blackened, and the page is rebuilt from that ima
 outside of the marks are written again as an invisible layer, so that they can be copied (see
 ``text_layer``). Document-wide data that may repeat page content, e.g. metadata and bookmarks,
 is dropped as well.
+
+Instead of being blackened, text can be replaced by random symbols (see ``symbols``). Its page is
+rebuilt in the same way, so that nothing but the picture of the symbols is left.
 """
 
 import math
@@ -13,12 +16,13 @@ import re
 
 import pymupdf
 
-from src.core.text_layer import remaining_words, write_layer
+from src.core.text_layer import blacken, remaining_words, write_layer
 
 # Private page entry with the marked areas in unrotated page coordinates. Being part of the
 # document, the marks follow their page when it is moved, and undo/redo covers them.
 _MARKS_KEY = "TippExRedactions"
-_PADDING = 1.0  # points, for glyphs that slightly exceed their box
+# Private page entry of pages on which text was replaced by random symbols.
+_SYMBOLS_KEY = "TippExSymbols"
 
 _DPI = 300
 _MAX_PIXELS = 40_000_000  # lowers the resolution of poster-sized pages
@@ -38,18 +42,28 @@ _KEPT_CATALOG_KEYS = {
 _DROPPED_PAGE_KEYS = ("PieceInfo", "Metadata", "AF", "AA", "B")
 
 
-def add_mark(doc: pymupdf.Document, page: pymupdf.Page, rect: pymupdf.Rect) -> None:
-    """Mark an area, given in unrotated page coordinates."""
-    padded = rect + (-_PADDING, -_PADDING, _PADDING, _PADDING)
-    values = [value for mark in [*_marks(doc, page), padded] for value in mark]
+def add_marks(doc: pymupdf.Document, page: pymupdf.Page, areas: list[pymupdf.Rect]) -> None:
+    """Mark areas, given in unrotated page coordinates."""
+    marks = [*page_marks(doc, page), *areas]
+    values = [value for mark in marks for value in mark]
     doc.xref_set_key(page.xref, _MARKS_KEY, f"[{' '.join(f'{v:.3f}' for v in values)}]")
 
 
+def set_has_symbols(doc: pymupdf.Document, page: pymupdf.Page) -> None:
+    """Remember that the page has to be rebuilt, because text was replaced by symbols."""
+    doc.xref_set_key(page.xref, _SYMBOLS_KEY, "true")
+
+
 def has_marks(doc: pymupdf.Document) -> bool:
-    return any(_marks(doc, page) for page in doc)
+    return any(_is_redacted(doc, page) for page in doc)
 
 
-def _marks(doc: pymupdf.Document, page: pymupdf.Page) -> list[pymupdf.Rect]:
+def _is_redacted(doc: pymupdf.Document, page: pymupdf.Page) -> bool:
+    has_symbols = doc.xref_get_key(page.xref, _SYMBOLS_KEY)[1] == "true"
+    return has_symbols or bool(page_marks(doc, page))
+
+
+def page_marks(doc: pymupdf.Document, page: pymupdf.Page) -> list[pymupdf.Rect]:
     kind, source = doc.xref_get_key(page.xref, _MARKS_KEY)
     if kind != "array":
         return []
@@ -61,14 +75,7 @@ def blacken_marks(
     doc: pymupdf.Document, page: pymupdf.Page, pixmap: pymupdf.Pixmap, zoom: float
 ) -> None:
     """Overwrite the pixels of all marked areas in a rendering of the page."""
-    for mark in _marks(doc, page):
-        shown = mark * page.rotation_matrix * zoom
-        area = pymupdf.IRect(
-            math.floor(shown.x0), math.floor(shown.y0), math.ceil(shown.x1), math.ceil(shown.y1)
-        )
-        area &= pixmap.irect
-        if not area.is_empty:
-            pixmap.set_rect(area, (0, 0, 0))
+    blacken(page, page_marks(doc, page), pixmap, zoom)
 
 
 def redacted_copy(doc: pymupdf.Document) -> tuple[pymupdf.Document, list[int]]:
@@ -82,7 +89,7 @@ def redacted_copy(doc: pymupdf.Document) -> tuple[pymupdf.Document, list[int]]:
     incomplete = []
     try:
         for index in range(copy.page_count):
-            if _marks(copy, copy[index]) and _replace_by_image(copy, index):
+            if _is_redacted(copy, copy[index]) and _replace_by_image(copy, index):
                 incomplete.append(index)
         _drop_document_data(copy)
     except Exception:
@@ -98,7 +105,7 @@ def _replace_by_image(doc: pymupdf.Document, index: int) -> bool:
     zoom = min(_DPI / 72, math.sqrt(_MAX_PIXELS / (size.width * size.height)))
     pixmap = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
     blacken_marks(doc, page, pixmap, zoom)
-    words, omitted = remaining_words(page, _marks(doc, page), pixmap, zoom)
+    words, omitted = remaining_words(page, page_marks(doc, page), pixmap, zoom)
     image = pixmap.tobytes("png")
     if len(image) > _MAX_LOSSLESS_BYTES:
         image = pixmap.tobytes("jpg", jpg_quality=90)
